@@ -3,7 +3,7 @@ requires = ["setuptools>=69"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "proofrl"
+name = "agentic-fvrl"
 version = "0.1.0"
 description = "Offline, Slurm-native RL environment for verified code: Lean 4, cvc5 and Frama-C as reward sources, with an AI training monitor."
 readme = "README.md"

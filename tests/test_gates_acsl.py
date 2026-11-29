@@ -1,6 +1,6 @@
 import pytest
 
-from proofrl.gates import acsl as A
+from agentic_fvrl.gates import acsl as A
 
 HEADERS = {"find.h", "typedefs.h", "Unchanged.acsl"}
 

@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from proofrl import lock, paths
+from agentic_fvrl import lock, paths
 
 
 @pytest.fixture()

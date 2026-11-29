@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#SBATCH --job-name=proofrl-stage
+#SBATCH --job-name=afvrl-stage
 #SBATCH --partition=staging
 #SBATCH --time=12:00:00
 #SBATCH --cpus-per-task=8

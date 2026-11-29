@@ -14,7 +14,7 @@ all 189 VERINA templates and their reference code and proofs, and all 99
 ACSL by Example reference implementations, must pass. A rule that rejects a
 reference solution is too strict and gets fixed.
 
-## Lean 4 (`proofrl.gates.lean`)
+## Lean 4 (`agentic_fvrl.gates.lean`)
 
 A VERINA task file has marked regions. Depending on the task mode, the policy
 may edit only some of them:
@@ -43,7 +43,7 @@ Proofs reconstructed by lean-smt from cvc5 go through the same axiom check.
 So enabling the SMT tactic does not add to what has to be trusted: anything
 cvc5 claims is re-checked by the Lean kernel.
 
-## C with ACSL contracts (`proofrl.gates.acsl`)
+## C with ACSL contracts (`agentic_fvrl.gates.acsl`)
 
 The contract lives in a frozen header. The policy writes only the `.c` file:
 the function body and its loop annotations.

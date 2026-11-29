@@ -1,6 +1,6 @@
 import pytest
 
-from proofrl.gates import lean as G
+from agentic_fvrl.gates import lean as G
 
 TEMPLATE = """\
 -- !benchmark @start import type=solution

@@ -51,11 +51,25 @@ jobs:
           fetch() { mkdir -p "$3" && git -C "$3" init -q && git -C "$3" remote add origin "$1" \
                     && git -C "$3" fetch -q --depth 1 origin "$2" && git -C "$3" checkout -q FETCH_HEAD; }
           fetch https://github.com/sunblaze-ucb/verina.git "$VERINA_REV" ext/verina
-          fetch https://github.com/fraunhoferfokus/acsl-by-example.git "$ACSL_BY_EXAMPLE_REV" ext/acsl
-      - run: PYTHONPATH=src python -m proofrl.gates.lean corpus ext/verina/datasets/verina > lean-gate.json
-      - run: PYTHONPATH=src python -m proofrl.gates.acsl corpus ext/acsl/StandardAlgorithms > acsl-gate.json
+          fetch https://github.com/fraunhoferfokus/acsl-by-example.git "$ACSL_BY_EXAMPLE_REV" ext/acsl-by-example
+      - run: PYTHONPATH=src python -m agentic_fvrl.gates.lean corpus ext/verina/datasets/verina > lean-gate.json
+      - run: PYTHONPATH=src python -m agentic_fvrl.gates.acsl corpus ext/acsl-by-example/StandardAlgorithms > acsl-gate.json
+      - name: agent loop on real tasks (scripted policy, fake verifiers, real gates)
+        run: |
+          set -euo pipefail
+          export PYTHONPATH=src
+          python -m agentic_fvrl.agent.run --run-id ci-lean --family lean --tasks verina/verina_basic_1 \
+            --policy scripted --script configs/dryrun/lean_verina_basic_1.json --fake-verifiers --data-raw ext
+          python -m agentic_fvrl.agent.run --run-id ci-c --family c --tasks acsl/Nonmutating/find \
+            --policy scripted --script configs/dryrun/c_find.json --fake-verifiers --data-raw ext
+          for r in ci-lean ci-c; do
+            python -c "import json,sys; s=json.load(open('runs/$r/summary.json')); sys.exit(0 if s['solve_rate']==1.0 else 1)"
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: gate-corpus-reports
-          path: "*-gate.json"
+          name: gate-and-agent-reports
+          path: |
+            *-gate.json
+            runs/ci-*/summary.json
+            runs/ci-*/episodes.jsonl

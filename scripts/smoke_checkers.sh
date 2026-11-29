@@ -33,7 +33,7 @@ if [[ -f "${lean_env}" ]]; then
   else
     bad "lean: Smoke.lean failed (see ${run_dir#"${PROJ_ROOT}"/}/lean.out)"; tail -20 "${run_dir}/lean.out"
   fi
-  if PYTHONPATH="${PROJ_ROOT}/src" "${py}" -m proofrl.gates.lean axioms "${run_dir}/lean.out" \
+  if PYTHONPATH="${PROJ_ROOT}/src" "${py}" -m agentic_fvrl.gates.lean axioms "${run_dir}/lean.out" \
        --theorems smoke_omega,smoke_smt,smoke_list > "${run_dir}/lean-axioms.json"; then
     pass "lean: axiom gate accepts all smoke theorems"
   else
@@ -73,7 +73,7 @@ fi
 
 # ---------------------------------------------------------------- 4. gates on data
 if [[ -d "${sa}" ]]; then
-  if PYTHONPATH="${PROJ_ROOT}/src" "${py}" -m proofrl.gates.acsl corpus "${sa}" > "${run_dir}/acsl-gate.json"; then
+  if PYTHONPATH="${PROJ_ROOT}/src" "${py}" -m agentic_fvrl.gates.acsl corpus "${sa}" > "${run_dir}/acsl-gate.json"; then
     pass "acsl gate: all reference implementations accepted"
   else
     bad "acsl gate: some reference implementations rejected (see acsl-gate.json)"
@@ -81,7 +81,7 @@ if [[ -d "${sa}" ]]; then
 fi
 verina="${PROJ_DATA}/raw/verina/datasets/verina"
 if [[ -d "${verina}" ]]; then
-  if PYTHONPATH="${PROJ_ROOT}/src" "${py}" -m proofrl.gates.lean corpus "${verina}" > "${run_dir}/lean-gate.json"; then
+  if PYTHONPATH="${PROJ_ROOT}/src" "${py}" -m agentic_fvrl.gates.lean corpus "${verina}" > "${run_dir}/lean-gate.json"; then
     pass "lean gate: all VERINA templates parse and pass the frozen-region check"
   else
     bad "lean gate: some VERINA templates failed (see lean-gate.json)"

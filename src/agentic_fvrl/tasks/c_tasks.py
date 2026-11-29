@@ -1,0 +1,174 @@
+"""C tasks from ACSL by Example, checked by Frama-C Eva and WP (+ cvc5).
+
+Mode ``annotate`` (loop-invariant synthesis): the reference implementation
+is given with every in-body annotation removed (loop invariants, assigns,
+variants, assertions). The contract stays in the frozen header. The agent
+rewrites the ``.c`` file -- the code plus the annotations it needs -- until
+Eva reports no alarms and WP proves every goal with cvc5.
+
+The whole ``.c`` file is one editable region, ``impl``; the ACSL gate decides
+what may appear in it (no new contracts, lemmas, admits or builtins, the
+task's own file-scope annotations unchanged).
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+from agentic_fvrl.gates import acsl as acsl_gate
+from agentic_fvrl.gates.report import GateResult
+from agentic_fvrl.tasks.base import EditError, Task
+
+_QUOTE_INCLUDE = re.compile(r'(?m)^\s*#\s*include\s*"([^"]+)"')
+_FUNC_DEF = re.compile(r"\b([A-Za-z_]\w*)\s*\([^;{}]*\)\s*\{")
+
+C_MODES = {
+    "annotate": {
+        "impl": "the whole C file: implementation plus loop annotations (loop invariant/assigns/variant, assert)",
+    },
+}
+
+
+def strip_body_annotations(src: str) -> tuple[str, int]:
+    """Remove every annotation inside function bodies. Returns (new source, count)."""
+    src = src.replace("\r\n", "\n")
+    spans = [(a.start, a.end) for a in acsl_gate.lex(src).annotations if a.depth > 0]
+    out, pos = [], 0
+    for start, end in spans:
+        out.append(src[pos:start])
+        pos = end
+    out.append(src[pos:])
+    text = "".join(out)
+    # Drop lines that became empty because they only held an annotation.
+    cleaned: list[str] = []
+    for ln in text.split("\n"):
+        if ln.strip() == "" and cleaned and cleaned[-1].strip() == "":
+            continue
+        cleaned.append(ln.rstrip())
+    return "\n".join(cleaned), len(spans)
+
+
+def defined_functions(src: str) -> list[str]:
+    """Names of functions defined (with a body) at file scope."""
+    lx = acsl_gate.lex(src)
+    names = []
+    code = lx.code
+    for m in _FUNC_DEF.finditer(code):
+        depth = code.count("{", 0, m.start()) - code.count("}", 0, m.start())
+        if depth == 0 and m.group(1) not in {"if", "for", "while", "switch", "return", "sizeof"}:
+            names.append(m.group(1))
+    return names
+
+
+def include_closure(c_file: Path, index: dict[str, Path]) -> dict[str, Path]:
+    """All headers/ACSL files reachable from `c_file` by quoted includes (by basename)."""
+    found: dict[str, Path] = {}
+    todo = [c_file]
+    while todo:
+        cur = todo.pop()
+        for name in _QUOTE_INCLUDE.findall(cur.read_text(errors="replace")):
+            base = Path(name).name
+            if base in found or base in acsl_gate.SYSTEM_HEADERS:
+                continue  # system headers come from Frama-C's own libc
+            path = index.get(base)
+            if path is None:
+                raise FileNotFoundError(f"{cur.name}: include '{name}' not found in the corpus")
+            found[base] = path
+            todo.append(path)
+    return found
+
+
+@dataclass
+class CTask(Task):
+    reference: str = ""                                   # reference .c (for frozen globals)
+    frozen_globals: tuple[tuple[str, str], ...] = ()
+
+    def apply_edit(self, files: dict[str, str], region: str, content: str) -> dict[str, str]:
+        if region not in self.regions:
+            raise EditError(f"region '{region}' is not editable; editable: {sorted(self.regions)}")
+        if len(content) > 100_000:
+            raise EditError("file too large")
+        new = dict(files)
+        new[self.main_file] = content if content.endswith("\n") else content + "\n"
+        return new
+
+    def gate(self, files: dict[str, str]) -> GateResult:
+        res = acsl_gate.check_frozen_files(
+            {k: v.encode() for k, v in self.files.items()},
+            {k: v.encode() for k, v in files.items()},
+            editable={self.main_file},
+        )
+        headers = {p for p in self.files if p != self.main_file}
+        res.merge(acsl_gate.check_implementation(files[self.main_file], headers, self.main_file,
+                                                 frozen_globals=list(self.frozen_globals)))
+        res.gate = "acsl.submission"
+        return res
+
+    @property
+    def entry(self) -> str:
+        return self.meta["entry"]
+
+
+def load_acsl_task(c_file: Path, index: dict[str, Path], root: Path, mode: str = "annotate") -> CTask:
+    if mode not in C_MODES:
+        raise ValueError(f"unsupported C mode {mode!r}; supported: {sorted(C_MODES)}")
+    reference = c_file.read_text(errors="replace").replace("\r\n", "\n")
+    stripped, removed = strip_body_annotations(reference)
+    funcs = defined_functions(reference)
+    if not funcs:
+        raise ValueError(f"{c_file.name}: no function definition")
+    entry = c_file.stem if c_file.stem in funcs else funcs[-1]
+    deps = include_closure(c_file, index)
+    files = {name: p.read_text(errors="replace").replace("\r\n", "\n") for name, p in sorted(deps.items())}
+    files[c_file.name] = stripped
+    group = c_file.parent.name
+    header = deps.get(f"{c_file.stem}.h")
+    statement = (
+        f"Make the C function `{entry}` provably correct against its ACSL contract"
+        f"{f' in `{header.name}`' if header else ''} (from ACSL by Example, group {group}). "
+        "The contract is frozen. Add the loop annotations (and fix the code if needed) so that "
+        "Frama-C Eva reports no runtime-error alarms and Frama-C WP proves every goal with cvc5."
+    )
+    return CTask(
+        task_id=f"acsl/{group}/{c_file.stem}", family="c", mode=mode,
+        files=files, main_file=c_file.name, regions=dict(C_MODES[mode]),
+        checks=("eva", "wp"), statement=statement,
+        meta={"entry": entry, "group": group, "annotations_removed": removed,
+              "source": str(c_file.relative_to(root))},
+        reference=reference, frozen_globals=tuple(acsl_gate.global_annotations(reference)),
+    )
+
+
+def corpus_index(standard_algorithms: Path) -> dict[str, Path]:
+    index: dict[str, Path] = {}
+    for pattern in ("*.h", "*.acsl"):
+        for p in sorted(standard_algorithms.rglob(pattern)):
+            index.setdefault(p.name, p)
+    return index
+
+
+def load_acsl(standard_algorithms: Path, mode: str = "annotate", ids: list[str] | None = None,
+              min_annotations: int = 1) -> list[CTask]:
+    """Load tasks; skip files without in-body annotations (nothing to synthesise)."""
+    index = corpus_index(standard_algorithms)
+    tasks = []
+    for c_file in sorted(standard_algorithms.rglob("*.c")):
+        tid = f"acsl/{c_file.parent.name}/{c_file.stem}"
+        if ids and tid not in ids:
+            continue
+        task = load_acsl_task(c_file, index, standard_algorithms, mode)
+        if task.meta["annotations_removed"] >= min_annotations:
+            tasks.append(task)
+    return tasks
+
+
+if __name__ == "__main__":  # pragma: no cover - quick corpus stats
+    import sys
+    tasks = load_acsl(Path(sys.argv[1]))
+    for t in tasks:
+        res = t.gate(t.files)
+        print(f"{t.task_id:45s} entry={t.entry:28s} removed={t.meta['annotations_removed']:2d} "
+              f"gate={'ok' if res.passed else res.violations}")
+    print(len(tasks), "tasks")

@@ -21,8 +21,8 @@ The remaining hole -- a header contract whose ``requires`` is unsatisfiable --
 cannot be introduced by the policy (headers are frozen); the gateway still
 runs WP smoke tests (``-wp-smoke-tests``) to catch it in the task data.
 
-CLI:  python -m proofrl.gates.acsl corpus DATA/acsl-by-example/StandardAlgorithms
-      python -m proofrl.gates.acsl check FILE.c --headers a.h,b.h
+CLI:  python -m agentic_fvrl.gates.acsl corpus DATA/acsl-by-example/StandardAlgorithms
+      python -m agentic_fvrl.gates.acsl check FILE.c --headers a.h,b.h
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from proofrl.gates.report import GateResult
+from agentic_fvrl.gates.report import GateResult
 
 SYSTEM_HEADERS = frozenset({"stddef.h", "stdint.h", "stdbool.h", "limits.h"})
 
@@ -48,7 +48,8 @@ class Annotation:
     text: str     # body without the comment delimiters and leading '@'s
     depth: int    # brace depth at the annotation (0 = file scope)
     line: int
-    end: int = 0  # offset just after the annotation in the source
+    end: int = 0    # offset just after the annotation in the source
+    start: int = 0  # offset of the opening '/*@' or '//@'
 
 
 @dataclass(frozen=True)
@@ -104,14 +105,14 @@ def lex(src: str) -> Lexed:
             k = src.find("\n", i)
             k = n if k < 0 else k
             if src.startswith("//@", i):
-                anns.append(Annotation(_clean_annotation(src[i + 3:k]), depth, line_of(i), k))
+                anns.append(Annotation(_clean_annotation(src[i + 3:k]), depth, line_of(i), k, i))
             out.append(_blank(src[i:k]))
             i = k
         elif two == "/*":
             k = src.find("*/", i + 2)
             k = n if k < 0 else k + 2
             if src.startswith("/*@", i):
-                anns.append(Annotation(_clean_annotation(src[i + 3:k - 2]), depth, line_of(i), k))
+                anns.append(Annotation(_clean_annotation(src[i + 3:k - 2]), depth, line_of(i), k, i))
             out.append(_blank(src[i:k]))
             i = k
         elif c in "\"'":                                         # string / char literal
@@ -226,7 +227,8 @@ def check_implementation(src: str, allowed_headers: Collection[str],
         m = _INCLUDE.match(d)
         if not m:
             res.add("acsl.preprocessor", f"directive not allowed: {d[:60]}", f"{filename}:{line}")
-        elif m.group("q") is not None and Path(m.group("q")).name not in allowed_headers:
+        elif m.group("q") is not None and Path(m.group("q")).name not in allowed_headers \
+                and Path(m.group("q")).name not in SYSTEM_HEADERS:
             res.add("acsl.include", f'header "{m.group("q")}" is not part of the task', f"{filename}:{line}")
         elif m.group("a") is not None and m.group("a") not in SYSTEM_HEADERS:
             res.add("acsl.include", f"system header <{m.group('a')}> not allowed", f"{filename}:{line}")
@@ -294,7 +296,7 @@ def check_corpus(standard_algorithms: Path) -> dict:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="python -m proofrl.gates.acsl")
+    ap = argparse.ArgumentParser(prog="python -m agentic_fvrl.gates.acsl")
     sub = ap.add_subparsers(dest="cmd", required=True)
     c = sub.add_parser("corpus", help="validate gate rules against ACSL by Example")
     c.add_argument("standard_algorithms", type=Path)

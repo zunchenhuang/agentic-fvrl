@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+#SBATCH --job-name=afvrl-agent-eval
+#SBATCH --partition=gpu_a100
+#SBATCH --gpus=1
+#SBATCH --cpus-per-task=18
+#SBATCH --time=04:00:00
+#SBATCH --output=runs/slurm/%x-%j.out
+# Agent evaluation on one GPU, fully offline:
+#   * vLLM (rl.sif) serves an open-weight model from models/base/<MODEL> on localhost;
+#   * the agent harness runs many episodes in parallel on this node's CPU cores,
+#     calling Lean (host, elan) and Frama-C (framac.sif) as tools;
+#   * results: runs/<RUN_ID>/episodes.jsonl + summary.json; nothing outside PROJ_ROOT.
+#
+# Submit from PROJ_ROOT (all settings are environment variables):
+#   mkdir -p runs/slurm
+#   FAMILY=lean MODEL=qwen3-8b LIMIT=20 SAMPLES=2 sbatch slurm/agent_eval.sbatch
+#   FAMILY=c    MODEL=qwen3-8b                   sbatch slurm/agent_eval.sbatch
+# SBU: gpu_a100 = 128 SBU per GPU-hour -> at most 4 h x 128 = 512 SBU per job.
+set -euo pipefail
+cd "${SLURM_SUBMIT_DIR}"
+# shellcheck source=../env.sh
+source ./env.sh
+proj_fake_home
+
+FAMILY="${FAMILY:-lean}"
+MODEL="${MODEL:-qwen3-8b}"
+RUN_ID="${RUN_ID:-eval-${FAMILY}-${MODEL}-${SLURM_JOB_ID}}"
+LIMIT="${LIMIT:-}"
+SAMPLES="${SAMPLES:-1}"
+WORKERS="${WORKERS:-16}"
+LEAN_JOBS="${LEAN_JOBS:-6}"          # each Lean process maps Mathlib (~ a few GB RAM)
+FRAMAC_JOBS="${FRAMAC_JOBS:-8}"
+MAX_MODEL_LEN="${MAX_MODEL_LEN:-32768}"
+THINKING="${THINKING:-0}"
+
+model_dir="${PROJ_MODELS}/base/${MODEL}"
+[[ -f "${model_dir}/config.json" ]] || { echo "missing ${model_dir}; run: scripts/stage.sh models ${MODEL}" >&2; exit 1; }
+py="${PROJ_VENVS}/gateway/bin/python"
+[[ -x "${py}" ]] || { echo "missing gateway venv; run: scripts/stage.sh python" >&2; exit 1; }
+
+run_dir="${PROJ_RUNS}/${RUN_ID}"
+mkdir -p "${run_dir}"
+port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')"
+
+# Prefix caching matters for agents: every turn re-sends the growing transcript.
+ctr rl vllm serve "${model_dir}" --served-model-name policy \
+    --host 127.0.0.1 --port "${port}" \
+    --max-model-len "${MAX_MODEL_LEN}" --gpu-memory-utilization 0.90 \
+    --enable-prefix-caching --max-num-seqs 64 \
+    > "${run_dir}/vllm.log" 2>&1 &
+server_pid=$!
+cleanup() { kill "${server_pid}" 2>/dev/null || true; wait "${server_pid}" 2>/dev/null || true; }
+trap cleanup EXIT
+
+t0=$(date +%s)
+until curl -sf "http://127.0.0.1:${port}/health" >/dev/null; do
+  kill -0 "${server_pid}" 2>/dev/null || { echo "vLLM died:"; tail -40 "${run_dir}/vllm.log"; exit 1; }
+  (( $(date +%s) - t0 < 1200 )) || { echo "vLLM not ready after 20 min"; exit 1; }
+  sleep 5
+done
+echo "vLLM ready after $(( $(date +%s) - t0 )) s (port ${port})"
+
+args=(--run-id "${RUN_ID}" --family "${FAMILY}" --policy vllm
+      --endpoint "http://127.0.0.1:${port}/v1" --model policy
+      --samples "${SAMPLES}" --workers "${WORKERS}"
+      --lean-jobs "${LEAN_JOBS}" --framac-jobs "${FRAMAC_JOBS}")
+[[ -n "${LIMIT}" ]] && args+=(--limit "${LIMIT}")
+[[ "${THINKING}" == "1" ]] && args+=(--thinking)
+
+PYTHONPATH="${PROJ_ROOT}/src" "${py}" -m agentic_fvrl.agent.run "${args[@]}" 2>&1 | tee "${run_dir}/harness.log"
+
+# vLLM's own throughput counters, for the systems report.
+curl -sf "http://127.0.0.1:${port}/metrics" > "${run_dir}/vllm-metrics.txt" || true
+echo "done: ${run_dir#"${PROJ_ROOT}"/}"

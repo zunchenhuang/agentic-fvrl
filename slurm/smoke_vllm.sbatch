@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#SBATCH --job-name=proofrl-smoke-vllm
+#SBATCH --job-name=afvrl-smoke-vllm
 #SBATCH --partition=gpu_mig
 #SBATCH --gpus=1
 #SBATCH --cpus-per-task=9

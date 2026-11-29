@@ -1,95 +1,102 @@
-# proofrl
+# agentic-fvrl
 
-**An offline, Slurm-native RL environment for verified code.** The rewards
-come from three complementary formal tools rather than from tests alone:
+**Agentic RL for formally verified code.** An LLM agent works on
+verification tasks *with tools*: it reads files, edits only the regions it
+is allowed to, runs formal verifiers, reads their counterexamples and
+errors, and tries again. Its reward is a proof, not a passing test. The
+same episodes drive evaluation, RL training and an AI observability layer.
+Everything runs **offline on an HPC cluster (Snellius) with open-weight
+models only**: no hosted API anywhere.
 
-| Tool | Role | Strength / cost |
+| Verifier (an agent tool) | Role | Strength / cost |
 |---|---|---|
-| **Frama-C Eva** (abstract interpretation) | Proves the absence of runtime errors in C: no out-of-bounds access, overflow or uninitialised read. | Sound, whole-program, needs no spec. Cheapest. |
+| **Frama-C Eva** (abstract interpretation) | Proves the absence of runtime errors in C. | Sound, needs no spec. Cheapest. |
 | **cvc5** (SMT), through Frama-C WP and through lean-smt | Proves first-order functional contracts automatically. | Automatic; first-order only. |
-| **Lean 4** (proof assistant) | Kernel-checked proofs of what SMT cannot do (induction, recursion), and re-checks every cvc5 proof. | Highest assurance. Most expensive. |
+| **Lean 4** (proof assistant) | Kernel-checked proofs of what SMT cannot do, and re-checks every cvc5 proof. | Highest assurance. |
 
-Around the verifiers sit **deterministic gates** that make reward hacking
-worth zero (see the [threat model](docs/gates.md)). There is also an
-**LLM-based training monitor** whose labels are calibrated against the gates'
-ground truth. The pipeline runs fully offline on an HPC cluster (Snellius):
-open-weight models only, Apptainer containers, and every byte inside one
-project folder.
+Deterministic **gates** make reward hacking worth zero
+([threat model](docs/gates.md)). They run after every edit, so the agent
+sees the warning immediately, and again at submit.
 
-> **Status: day 1 of 7.** In place: the folder contract, pinned versions,
-> offline staging, the container recipes, cluster/GPU/checker smoke tests,
-> and the Lean + ACSL gates with tests. Next: the verifier gateway, the RL
-> environments, GRPO with verl, and the observability component.
+> **Status (day 2 of 7).** Done: the agent loop (protocol, tools, budgeted
+> environment, reward), 189 Lean and 58 C tasks, Lean/WP/Eva verifier
+> backends, a parallel resumable runner, the Snellius evaluation job, gates,
+> offline staging, and the one-folder rule. Next: the Kimina REPL pool,
+> verl multi-turn GRPO, the observability monitor, and an MCP server.
+> Details: [docs/agent.md](docs/agent.md).
 
-## Design rule: one folder
-
-Everything this project reads or writes lives under `PROJ_ROOT`: code,
-containers, toolchains, models, data, caches, temp files and outputs.
-
-- `env.sh` points every cache and temp variable into the project (Hugging
-  Face, pip/uv, Triton, Torch, vLLM, Ray, elan/Mathlib, Apptainer, W&B, XDG)
-  and defaults to **hard offline mode**.
-- `bin/ctr` runs containers with `--containall`, only `PROJ_ROOT` bound, and a
-  project-local `HOME`.
-- `make audit-start` / `make audit` prove that nothing was written to `$HOME`
-  or `/tmp`. The Slurm smoke jobs run this audit automatically.
-- CI fails if any cache variable points outside the project.
+## An episode (illustrative)
 
 ```
-PROJ_ROOT/
-├── env.sh  Makefile  pyproject.toml  LOCK.json (after staging)
-├── bin/ctr                 container runner (folder contract enforced)
-├── configs/                versions.env (all pins), models.tsv
-├── containers/             framac.def  (+ rl.sif, framac.sif after staging)
-├── lean/                   Lean workspace: Lean v4.24.0, Mathlib, lean-smt
-├── scripts/                stage.sh, probe_cluster.sh, smoke_checkers.sh, audit_home.sh
-├── slurm/                  stage / probe_gpu / smoke_vllm job scripts
-├── src/proofrl/            gates/ (lean, acsl), lock.py, paths.py
-├── tests/                  71 unit tests
-├── docs/                   gates.md, runbook-day1.md, risks.md
-└── (gitignored) cache/ tmp/ venvs/ models/ data/ runs/ third_party/
+<tool_call>{"name": "read_file", "arguments": {"path": "find.c"}}</tool_call>
+<tool_call>{"name": "write_region", "arguments": {"region": "impl", "content": "...loop invariant ..."}}</tool_call>
+   → Region 'impl' updated.                     (or: gate warning, e.g. `requires \false` added)
+<tool_call>{"name": "check", "arguments": {"verifier": "wp"}}</tool_call>
+   → [wp] FAILED: proved 11/12 goals  — Timeout: typed_find_loop_invariant_2_preserved
+<tool_call>{"name": "write_region", ...strengthened invariant...}</tool_call>
+<tool_call>{"name": "check", "arguments": {"verifier": "wp"}}</tool_call>
+   → [wp] OK: proved 12/12 goals
+<tool_call>{"name": "submit", "arguments": {}}</tool_call>
+   → gate ✓, Eva ✓, WP 12/12 → reward 1.0
 ```
 
 ## Quick start
 
 ```bash
-source env.sh
-make probe          # cluster facts: cbuild, walltimes, budget, apptainer
-make stage          # or: make stage-job   (internet needed; idempotent)
-make smoke-checkers # Lean+lean-smt, WP+cvc5, Eva, gates on real data
-make probe-gpu      # driver/CUDA vs container
-make smoke-gpu      # offline vLLM serving + home audit
+source env.sh                 # every cache/tmp path inside this folder; offline by default
+make probe && make stage      # cluster facts; stage models/data/toolchains (needs internet)
+make smoke-checkers           # Lean + lean-smt, WP + cvc5, Eva, gates on real data
+make agent-dry-real           # scripted agent episodes against the real verifiers
+FAMILY=c MODEL=qwen3-8b LIMIT=20 make agent-eval    # vLLM + parallel agent episodes on gpu_a100
 ```
 
-The full sequence is in [docs/runbook-day1.md](docs/runbook-day1.md), and
-the fallbacks in [docs/risks.md](docs/risks.md).
+Each run writes `runs/<id>/episodes.jsonl` (full transcripts, tool events,
+rewards) and `summary.json` (solve rate, pass@k, tool use, gate violations,
+tokens, time). The full sequence is in
+[docs/runbook-day1.md](docs/runbook-day1.md).
+
+## Layout
+
+```
+PROJ_ROOT/
+├── src/agentic_fvrl/
+│   ├── agent/        protocol, tools, env (budgets, reward), policy (vLLM, scripted), loop, run
+│   ├── tasks/        VERINA proof tasks, ACSL-by-Example loop-annotation tasks
+│   ├── verifiers/    Lean (lake env lean), Frama-C WP (cvc5) and Eva, fake (CI)
+│   ├── gates/        Lean + ACSL anti-cheating gates
+│   └── rewards.py  paths.py  lock.py
+├── slurm/            agent_eval, stage, probe_gpu, smoke_vllm
+├── scripts/          stage.sh (offline staging), probe, smoke_checkers, audit_home
+├── configs/          versions.env (all pins), models.tsv, dryrun/ scripted episodes
+├── containers/       framac.def (+ rl.sif = verl/vLLM, framac.sif after staging)
+├── lean/             Lean v4.24.0 workspace: Mathlib + lean-smt
+├── tests/            96 tests: agent loop, protocol, vLLM client (fake server), tasks, parsers, gates
+└── docs/             agent.md, gates.md, runbook-day1.md, risks.md
+```
+
+## One folder
+
+Everything this project reads or writes lives under `PROJ_ROOT`.
+
+- `env.sh` points every cache and temp variable inside it (Hugging Face,
+  pip/uv, Triton, Torch, vLLM, Ray, elan/Mathlib, Apptainer, W&B, XDG) and
+  defaults to hard offline mode.
+- `bin/ctr` runs containers with `--containall`, only `PROJ_ROOT` bound, and
+  a project-local `HOME`.
+- `make audit` proves nothing was written to `$HOME` or `/tmp`.
+- Python code writes files only through `paths.ensure_inside`.
 
 ## Pinned stack
 
-These are resolved against upstream and recorded in `configs/versions.env`;
-what was actually staged goes into `LOCK.json`.
-
-- **Lean v4.24.0**, the one release that VERINA, Mathlib, the Lean REPL and
-  lean-smt all support. Mathlib `v4.24.0`; lean-smt `a62ff46`; Kimina Lean
+- **Lean**: Lean v4.24.0, Mathlib `v4.24.0`, lean-smt `a62ff46`, Kimina Lean
   Server `fb2393d`.
-- **Frama-C 33.0**, Why3 1.8.2, cvc5 1.3.4, Alt-Ergo 2.6.3. This matches the
-  toolchain ACSL by Example 33.0.1 was verified with.
-- **verl v0.9.1** and the verl vLLM 0.24 image.
-- **Data**: VERINA `66b3ce5` (189 Lean tasks); ACSL by Example `3e8cd9a`
-  (99 C implementations).
+- **C verification**: Frama-C 33.0, Why3 1.8.2, cvc5 1.3.4, Alt-Ergo 2.6.3.
+- **RL stack**: verl v0.9.1, vLLM 0.24 (verl image).
+- **Models**: Qwen3 0.6B/1.7B/8B, Goedel-Code-Prover-8B (Lean baseline),
+  Qwen3-30B-A3B (monitor).
+- **Data**: VERINA `66b3ce5`, ACSL by Example `3e8cd9a`.
 
-## Gates, checked against the real data
-
-| Corpus | Result |
-|---|---|
-| VERINA | All 189 templates parse and pass the frozen-region check. The reference code, and the 46 reference proofs, trip no forbidden rule. |
-| ACSL by Example | All 99 reference implementations pass, including the 18 that ship frozen helper contracts. |
-
-CI re-checks both on every push. The unit tests cover the attacks: a
-weakened theorem statement, `sorry` hidden in tactic combinators,
-`decide +native`, instance and notation redefinition before a frozen
-statement, `requires \false` merged into a definition, `admit` clauses,
-`Frama_C_*` builtins, and more.
+Exact staged versions go into `LOCK.json`.
 
 ## Licence
 

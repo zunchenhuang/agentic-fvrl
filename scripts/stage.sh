@@ -198,7 +198,7 @@ step_models() {
     [[ -z "${alias}" || "${alias}" == \#* ]] && continue
     if (( ${#want[@]} )) && [[ ! " ${want[*]} " == *" ${alias} "* ]]; then continue; fi
     local dest="${PROJ_MODELS}/base/${alias}"
-    if [[ -f "${dest}/.proofrl_revision" ]]; then log "models: ${alias} present ($(cat "${dest}/.proofrl_revision"))"; continue; fi
+    if [[ -f "${dest}/.afvrl_revision" ]]; then log "models: ${alias} present ($(cat "${dest}/.afvrl_revision"))"; continue; fi
     log "models: ${repo}@${rev} -> models/base/${alias}"
     "${py}" - "${repo}" "${rev}" "${dest}" <<'PY'
 import sys
@@ -207,7 +207,7 @@ repo, rev, dest = sys.argv[1:4]
 sha = HfApi().model_info(repo, revision=rev).sha
 snapshot_download(repo_id=repo, revision=sha, local_dir=dest,
                   allow_patterns=["*.json", "*.safetensors", "*.model", "*.txt", "*.py", "*.jinja", "*.tiktoken", "*.md"])
-open(f"{dest}/.proofrl_revision", "w").write(f"{repo}@{sha}\n")
+open(f"{dest}/.afvrl_revision", "w").write(f"{repo}@{sha}\n")
 print(f"  {repo}@{sha}")
 PY
   done < "${PROJ_ROOT}/configs/models.tsv"
@@ -216,7 +216,7 @@ PY
 step_lock() {
   local py="${PROJ_VENVS}/gateway/bin/python"
   [[ -x "${py}" ]] || py=python3
-  PYTHONPATH="${PROJ_ROOT}/src" "${py}" -m proofrl.lock --out "${PROJ_ROOT}/LOCK.json"
+  PYTHONPATH="${PROJ_ROOT}/src" "${py}" -m agentic_fvrl.lock --out "${PROJ_ROOT}/LOCK.json"
 }
 
 # ---------------------------------------------------------------------------

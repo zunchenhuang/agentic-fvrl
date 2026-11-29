@@ -17,11 +17,11 @@ From: ubuntu:24.04
     OCAML_VERSION=4.14.2
 
 %labels
-    org.proofrl.component framac
-    org.proofrl.framac {{ FRAMAC_VERSION }}
-    org.proofrl.why3 {{ WHY3_VERSION }}
-    org.proofrl.cvc5 {{ CVC5_VERSION }}
-    org.proofrl.altergo {{ ALTERGO_VERSION }}
+    org.agentic-fvrl.component framac
+    org.agentic-fvrl.framac {{ FRAMAC_VERSION }}
+    org.agentic-fvrl.why3 {{ WHY3_VERSION }}
+    org.agentic-fvrl.cvc5 {{ CVC5_VERSION }}
+    org.agentic-fvrl.altergo {{ ALTERGO_VERSION }}
 
 %environment
     export OPAMROOT=/opt/opam

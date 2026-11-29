@@ -12,7 +12,7 @@ Lean workspace used by the verifier gateway.
   `lake build` once, online; afterwards the workspace is used fully offline.
 -/
 
-package proofrl_lean where
+package agentic_fvrl_lean where
   leanOptions := #[⟨`pp.unicode.fun, true⟩]
 
 require mathlib from git
@@ -24,4 +24,4 @@ require smt from git
   "https://github.com/ufmg-smite/lean-smt.git" @ "a62ff46dd0a9d2505c74f3160ec67c3e6d5e8adc"
 
 @[default_target]
-lean_lib ProofRL
+lean_lib AgenticFVRL

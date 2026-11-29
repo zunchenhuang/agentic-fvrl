@@ -13,8 +13,8 @@ frozen. Three checks:
    shows only the standard axioms for every required theorem.
 
 CLI (used by scripts/smoke_checkers.sh):
-    python -m proofrl.gates.lean axioms LEAN_OUTPUT --theorems a,b
-    python -m proofrl.gates.lean corpus DATA/verina/datasets/verina
+    python -m agentic_fvrl.gates.lean axioms LEAN_OUTPUT --theorems a,b
+    python -m agentic_fvrl.gates.lean corpus DATA/verina/datasets/verina
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from proofrl.gates.report import GateResult
+from agentic_fvrl.gates.report import GateResult
 
 # --------------------------------------------------------------------------- modes
 
@@ -332,7 +332,7 @@ def check_corpus(verina_dir: Path) -> dict:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="python -m proofrl.gates.lean")
+    ap = argparse.ArgumentParser(prog="python -m agentic_fvrl.gates.lean")
     sub = ap.add_subparsers(dest="cmd", required=True)
     a = sub.add_parser("axioms", help="check `#print axioms` output of a Lean run")
     a.add_argument("output", type=Path)

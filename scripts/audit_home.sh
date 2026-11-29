@@ -29,7 +29,7 @@ case "${1:-check}" in
         ! -name '.bash_history' ! -name '.lesshst' ! -name '.viminfo' \
         ! -path "${real_home}/.ssh/*" 2>/dev/null || true
       find /tmp -maxdepth 2 -newer "${marker}" -user "$(id -u)" \
-        ! -name "prl-${USER:-u}-*" 2>/dev/null || true
+        ! -name "afv-${USER:-u}-*" 2>/dev/null || true
     } | sort > "${report}"
     if [[ -s "${report}" ]]; then
       echo "FAIL: files written outside PROJ_ROOT since marker (see ${report}):"

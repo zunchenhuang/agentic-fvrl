@@ -4,7 +4,7 @@ configs/versions.env says what we asked for; LOCK.json records what we got:
 resolved git commits, Lean package revisions, container digests and Hugging
 Face model commits. Commit LOCK.json with every change to the pins.
 
-Usage:  python -m proofrl.lock --out LOCK.json [--no-digests]
+Usage:  python -m agentic_fvrl.lock --out LOCK.json [--no-digests]
 Stdlib only, so it runs with any Python.
 """
 
@@ -20,7 +20,7 @@ import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
-from proofrl.paths import project_root
+from agentic_fvrl.paths import project_root
 
 
 def _run(cmd: list[str], cwd: Path | None = None) -> str | None:
@@ -70,7 +70,7 @@ def model_revisions(models_dir: Path) -> dict[str, str]:
     if not models_dir.exists():
         return revs
     for d in sorted(models_dir.iterdir()):
-        marker = d / ".proofrl_revision"
+        marker = d / ".afvrl_revision"
         if marker.exists():
             revs[d.name] = marker.read_text().strip()
     return revs

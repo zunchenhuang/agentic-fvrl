@@ -145,7 +145,7 @@ proj_ray_tmp() {
   if (( ${#target} <= 44 )); then
     export RAY_TMPDIR="${target}"
   else
-    local link="/tmp/prl-${USER:-u}-${PROJ_JOB_TAG}"
+    local link="/tmp/afv-${USER:-u}-${PROJ_JOB_TAG}"
     ln -sfn "${target}" "${link}"
     export RAY_TMPDIR="${link}"
     export PROJ_RAY_LINK="${link}"

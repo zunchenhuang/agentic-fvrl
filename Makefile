@@ -5,7 +5,7 @@ SHELL := /bin/bash
 
 PY ?= $(if $(wildcard venvs/gateway/bin/python),venvs/gateway/bin/python,python3)
 
-.PHONY: help probe stage stage-job stage-% probe-gpu smoke-gpu smoke-checkers test lint audit-start audit clean-tmp
+.PHONY: help probe stage stage-job stage-% agent-dry agent-dry-real agent-eval probe-gpu smoke-gpu smoke-checkers test lint audit-start audit clean-tmp
 
 help:  ## list targets
 	@grep -hE '^[a-zA-Z_%-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "  %-16s %s\n", $$1, $$2}'
@@ -31,6 +31,21 @@ smoke-gpu:  ## submit 30-min gpu_mig job: offline vLLM serve + request + home au
 smoke-checkers:  ## run Lean+lean-smt and Frama-C Eva/WP(cvc5) smoke tests (CPU, ~minutes)
 	bash scripts/smoke_checkers.sh
 
+agent-dry:  ## agent loop end to end on staged data: scripted policy, fake verifiers (CPU, seconds)
+	source env.sh && PYTHONPATH=src $(PY) -m agentic_fvrl.agent.run --run-id dry-lean --family lean --tasks verina/verina_basic_1 \
+	  --policy scripted --script configs/dryrun/lean_verina_basic_1.json --fake-verifiers
+	source env.sh && PYTHONPATH=src $(PY) -m agentic_fvrl.agent.run --run-id dry-c --family c --tasks acsl/Nonmutating/find \
+	  --policy scripted --script configs/dryrun/c_find.json --fake-verifiers
+
+agent-dry-real:  ## same scripted episodes, real Lean + Frama-C (validates tool wiring and output parsers)
+	source env.sh && PYTHONPATH=src $(PY) -m agentic_fvrl.agent.run --run-id dry-real-lean --family lean --tasks verina/verina_basic_1 \
+	  --policy scripted --script configs/dryrun/lean_verina_basic_1.json --keep-work
+	source env.sh && PYTHONPATH=src $(PY) -m agentic_fvrl.agent.run --run-id dry-real-c --family c --tasks acsl/Nonmutating/find \
+	  --policy scripted --script configs/dryrun/c_find.json --keep-work
+
+agent-eval:  ## submit agent evaluation (vLLM + parallel episodes), e.g. FAMILY=c MODEL=qwen3-8b LIMIT=20 make agent-eval
+	mkdir -p runs/slurm && sbatch slurm/agent_eval.sbatch
+
 test:  ## unit tests (stdlib only)
 	PYTHONPATH=src $(PY) -m pytest
 
@@ -42,7 +57,7 @@ lint:  ## ruff + shellcheck + bash -n
 audit-start:  ## mark time; later `make audit` lists anything written outside PROJ_ROOT
 	bash scripts/audit_home.sh start
 
-audit:  ## fail if anything was written to $$HOME or /tmp since audit-start
+audit:  ## fail if anything was written to the real home or /tmp since audit-start
 	bash scripts/audit_home.sh check
 
 clean-tmp:  ## remove per-job scratch (never touches data, models, runs)

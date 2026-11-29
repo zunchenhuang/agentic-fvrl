@@ -87,3 +87,27 @@ make smoke-gpu            # 30 min: vLLM serves qwen3-0.6b offline, 1 request, h
   and `audit.txt` must say `OK: nothing written outside PROJ_ROOT`.
 
 **Day 1 is done when** steps 3 and 4 pass and `LOCK.json` is committed.
+
+## 5. Agent loop against the real tools (day 2)
+
+```bash
+make agent-dry            # seconds: scripted episodes, fake verifiers, real gates
+make agent-dry-real       # minutes, CPU: the same episodes with real Lean, WP + cvc5, Eva
+```
+
+Both must end with `"solve_rate": 1.0`. The scripted Lean episode submits
+VERINA's own reference proof, and the scripted C episode submits ACSL by
+Example's reference annotations for `find`. If `agent-dry-real` fails, the
+verifier output parsers are the first suspect: compare
+`runs/dry-real-*/work/*/` with the patterns in
+`src/agentic_fvrl/verifiers/`.
+
+Then a first real agent evaluation (gpu_a100, at most 512 SBU each):
+
+```bash
+FAMILY=c    MODEL=qwen3-8b LIMIT=20 make agent-eval
+FAMILY=lean MODEL=qwen3-8b LIMIT=20 make agent-eval
+```
+
+Results go to `runs/eval-<family>-<model>-<job>/summary.json`, plus the
+vLLM log and metrics for the systems report.

@@ -7,9 +7,9 @@ Checks, offline:
 -/
 import Mathlib
 import Smt
-import ProofRL
+import AgenticFVRL
 
-#eval ProofRL.workspaceVersion
+#eval AgenticFVRL.workspaceVersion
 
 theorem smoke_omega (a b : Nat) (h : a < b) : a + 1 ≤ b := by
   omega

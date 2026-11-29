@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#SBATCH --job-name=proofrl-probe-gpu
+#SBATCH --job-name=afvrl-probe-gpu
 #SBATCH --partition=gpu_mig
 #SBATCH --gpus=1
 #SBATCH --cpus-per-task=9
