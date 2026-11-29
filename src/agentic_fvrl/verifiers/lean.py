@@ -55,12 +55,14 @@ class LeanVerifier(Verifier):
     @classmethod
     def from_project(cls, root: Path, **kw) -> LeanVerifier:
         staged = read_stage_env(root / "cache" / "stage" / "lean.env")
-        return cls(Path(staged.get("LEAN_WORKSPACE", root / "lean")),
-                   cvc5_plugin=staged.get("LEAN_CVC5_PLUGIN", ""), **kw)
+        plugin = staged.get("LEAN_CVC5_PLUGIN", "") if staged.get("LEAN_SMT_OK") == "1" else ""
+        return cls(Path(staged.get("LEAN_WORKSPACE", root / "lean")), cvc5_plugin=plugin, **kw)
 
-    def command(self, lean_file: Path) -> list[str]:
+    def command(self, lean_file: Path, uses_smt: bool = False) -> list[str]:
         cmd = [self.lake, "env", "lean", f"-DmaxHeartbeats={self.max_heartbeats}"]
-        if self.cvc5_plugin:
+        # The cvc5 FFI plugin is loaded only for files that import lean-smt, so a
+        # problem with the optional plugin can never break plain proof checking.
+        if uses_smt and self.cvc5_plugin:
             cmd.append(f"--plugin={self.cvc5_plugin}")
         return [*cmd, str(lean_file)]
 
@@ -68,7 +70,8 @@ class LeanVerifier(Verifier):
         theorems = task.meta.get("theorems", [])
         src = files[task.main_file].rstrip("\n") + "\n\n" + "".join(f"#print axioms {t}\n" for t in theorems)
         d = materialize({task.main_file: src}, workdir)
-        proc = run_proc(self.command(d / task.main_file), cwd=self.workspace, timeout=self.timeout,
+        uses_smt = bool(re.search(r"(?m)^\s*import\s+Smt\b", src))
+        proc = run_proc(self.command(d / task.main_file, uses_smt), cwd=self.workspace, timeout=self.timeout,
                         env=os.environ.copy())
         return self.interpret(proc.output, theorems, proc.returncode, proc.seconds, proc.timed_out)
 

@@ -121,7 +121,7 @@ step_data() {
 step_lean() {
   local lakefile_hash fp
   lakefile_hash="$(sha256sum "${PROJ_ROOT}/lean/lakefile.lean" | cut -c1-16)"
-  fp="tc=${LEAN_TOOLCHAIN};mathlib=${MATHLIB_REV};smt=${LEAN_SMT_REV};repl=${REPL_REV};lakefile=${lakefile_hash}"
+  fp="v2-smt-ffi;tc=${LEAN_TOOLCHAIN};mathlib=${MATHLIB_REV};smt=${LEAN_SMT_REV};repl=${REPL_REV};lakefile=${lakefile_hash}"
   if step_done lean "$fp"; then log "lean: up to date"; return; fi
   if [[ ! -x "${ELAN_HOME}/bin/elan" ]]; then
     log "lean: installing elan into ${ELAN_HOME#"${PROJ_ROOT}"/}"
@@ -151,19 +151,37 @@ step_lean() {
     lake build
   )
 
+  # lean-smt and its cvc5 FFI library are not needed by plain proofs, so they are
+  # built separately and failure is not fatal. This step downloads cvc5 release
+  # files (internet) and compiles a small C++ shim (clang).
+  log "lean: lean-smt + cvc5 FFI (optional; enables the smt tactic)"
+  local smt_ok=0
+  if ( cd "${PROJ_ROOT}/lean" && lake build Smt cvc5:shared ); then
+    smt_ok=1
+  else
+    log "  WARN: lean-smt build failed; plain Lean checks are unaffected, smt tactic disabled"
+  fi
+
   log "lean: REPL ${REPL_REV}"
   fetch_git https://github.com/leanprover-community/repl.git "${REPL_REV}" "${PROJ_THIRD_PARTY}/repl"
   ( cd "${PROJ_THIRD_PARTY}/repl" && lake build )
 
   # lean-smt loads cvc5 through a Lean plugin; record its path for the gateway.
   local plugin
-  plugin="$(find "${PROJ_ROOT}/lean/.lake/packages/cvc5" -path '*/build/lib/*' -name 'libcvc5*.so' 2>/dev/null | head -1 || true)"
+  plugin="$(find "${PROJ_ROOT}/lean/.lake/packages/cvc5/.lake/build" -name '*.so' -path '*lib*' 2>/dev/null \
+            | grep -E '/lib(cvc5|cvc5_cvc5)[^/]*\.so$' | head -1 || true)"
+  if (( smt_ok )) && [[ -z "${plugin}" ]]; then
+    log "  WARN: lean-smt built but no cvc5 shared library found under lean/.lake/packages/cvc5/.lake/build"
+    find "${PROJ_ROOT}/lean/.lake/packages/cvc5/.lake/build" -name '*.so' 2>/dev/null | head -5
+    smt_ok=0
+  fi
   {
     echo "LEAN_WORKSPACE=${PROJ_ROOT}/lean"
     echo "LEAN_REPL_BIN=${PROJ_THIRD_PARTY}/repl/.lake/build/bin/repl"
+    echo "LEAN_SMT_OK=${smt_ok}"
     echo "LEAN_CVC5_PLUGIN=${plugin}"
   } > "${STAGE_DIR}/lean.env"
-  [[ -n "${plugin}" ]] || log "  WARN: cvc5 plugin library not found; smt tactic will be tested by smoke_checkers.sh"
+  log "  smt tactic: $([[ ${smt_ok} == 1 ]] && echo "enabled (plugin ${plugin#"${PROJ_ROOT}"/})" || echo disabled)"
   mark_done lean "$fp"
 }
 

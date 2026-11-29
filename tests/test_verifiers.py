@@ -38,8 +38,10 @@ def test_lean_interpret_ok_and_failures():
 
 def test_lean_command_sets_heartbeats_and_plugin(tmp_path):
     v = LeanVerifier(tmp_path, max_heartbeats=1234, cvc5_plugin="/x/libcvc5.so")
-    assert v.command(tmp_path / "t.lean") == ["lake", "env", "lean", "-DmaxHeartbeats=1234",
-                                              "--plugin=/x/libcvc5.so", str(tmp_path / "t.lean")]
+    assert v.command(tmp_path / "t.lean", uses_smt=True) == ["lake", "env", "lean", "-DmaxHeartbeats=1234",
+                                                             "--plugin=/x/libcvc5.so", str(tmp_path / "t.lean")]
+    # plain files never load the optional plugin
+    assert "--plugin=/x/libcvc5.so" not in v.command(tmp_path / "t.lean")
 
 
 WP_OUT = """\

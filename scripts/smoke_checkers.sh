@@ -25,19 +25,32 @@ lean_env="${PROJ_CACHE}/stage/lean.env"
 if [[ -f "${lean_env}" ]]; then
   # shellcheck disable=SC1090
   source "${lean_env}"
-  plugin_flag=()
-  [[ -n "${LEAN_CVC5_PLUGIN:-}" ]] && plugin_flag=("--plugin=${LEAN_CVC5_PLUGIN}")
   t0=$(date +%s)
-  if ( cd "${PROJ_ROOT}/lean" && lake env lean "${plugin_flag[@]}" smoke/Smoke.lean ) > "${run_dir}/lean.out" 2>&1; then
+  if ( cd "${PROJ_ROOT}/lean" && lake env lean smoke/Smoke.lean ) > "${run_dir}/lean.out" 2>&1; then
     pass "lean: Smoke.lean elaborated in $(( $(date +%s) - t0 )) s"
   else
     bad "lean: Smoke.lean failed (see ${run_dir#"${PROJ_ROOT}"/}/lean.out)"; tail -20 "${run_dir}/lean.out"
   fi
   if PYTHONPATH="${PROJ_ROOT}/src" "${py}" -m agentic_fvrl.gates.lean axioms "${run_dir}/lean.out" \
-       --theorems smoke_omega,smoke_smt,smoke_list > "${run_dir}/lean-axioms.json"; then
-    pass "lean: axiom gate accepts all smoke theorems"
+       --theorems smoke_omega,smoke_list > "${run_dir}/lean-axioms.json"; then
+    pass "lean: axiom gate accepts the smoke theorems"
   else
     bad "lean: axiom gate rejected (see lean-axioms.json)"; cat "${run_dir}/lean-axioms.json"
+  fi
+  # Optional: lean-smt. Reported, but does not fail the run (plain proofs don't need it).
+  if [[ "${LEAN_SMT_OK:-0}" == "1" && -n "${LEAN_CVC5_PLUGIN:-}" ]]; then
+    t0=$(date +%s)
+    if ( cd "${PROJ_ROOT}/lean" && lake env lean "--plugin=${LEAN_CVC5_PLUGIN}" smoke/SmokeSmt.lean ) \
+         > "${run_dir}/lean-smt.out" 2>&1 \
+       && PYTHONPATH="${PROJ_ROOT}/src" "${py}" -m agentic_fvrl.gates.lean axioms "${run_dir}/lean-smt.out" \
+            --theorems smoke_smt,smoke_smt_int > "${run_dir}/lean-smt-axioms.json"; then
+      echo "PASS  lean-smt: smt tactic + kernel check + axiom gate in $(( $(date +%s) - t0 )) s"
+    else
+      echo "WARN  lean-smt: failed (see lean-smt.out / lean-smt-axioms.json); plain Lean unaffected"
+      tail -15 "${run_dir}/lean-smt.out"
+    fi
+  else
+    echo "SKIP  lean-smt: not built (LEAN_SMT_OK=${LEAN_SMT_OK:-0}); re-run scripts/stage.sh lean online"
   fi
 else
   bad "lean: not staged (run scripts/stage.sh lean)"
