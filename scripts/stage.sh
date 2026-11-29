@@ -51,6 +51,23 @@ fetch_git() {
   log "  ${dest#"${PROJ_ROOT}"/} -> $(git -C "${dest}" rev-parse --short HEAD)"
 }
 
+# use_system_ca_bundle: make every curl/OpenSSL (incl. static binaries downloaded by
+# tools, e.g. Mathlib's cache) use the host's CA bundle.
+use_system_ca_bundle() {
+  local f
+  for f in /etc/pki/tls/certs/ca-bundle.crt /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem \
+           /etc/ssl/certs/ca-certificates.crt /etc/ssl/cert.pem; do
+    if [[ -f "${f}" ]]; then
+      export CURL_CA_BUNDLE="${f}" SSL_CERT_FILE="${f}"
+      SSL_CERT_DIR="$(dirname "${f}")"
+      export SSL_CERT_DIR
+      log "  CA bundle: ${f}"
+      return 0
+    fi
+  done
+  log "  WARN: no system CA bundle found; HTTPS downloads by static tools may fail"
+}
+
 # ---------------------------------------------------------------------------
 step_check() {
   log "check: tools"
@@ -115,10 +132,22 @@ step_lean() {
   elan default "${LEAN_TOOLCHAIN}"
 
   log "lean: workspace (lake update / Mathlib cache / build) -- can take 20-40 min"
+  use_system_ca_bundle
   (
     cd "${PROJ_ROOT}/lean"
     lake update
-    lake exe cache get
+    # Mathlib's cache tool may download its own static curl, which looks for CA
+    # certificates in the Debian location; use_system_ca_bundle points it at the
+    # host's bundle (RHEL: /etc/pki/...). Never fall back to building Mathlib
+    # from source by accident: stop if the cache is incomplete.
+    lake exe cache get || lake exe cache get || true
+    # The top-level Mathlib module is the last thing unpacked; if it is missing
+    # the download failed and `lake build` would compile Mathlib for hours.
+    if [[ ! -f .lake/packages/mathlib/.lake/build/lib/lean/Mathlib.olean ]]; then
+      echo "[stage] Mathlib cache incomplete (no Mathlib.olean); not building Mathlib from source." >&2
+      echo "        Check: curl -sI https://github.com ; and see docs/runbook-day1.md" >&2
+      exit 1
+    fi
     lake build
   )
 

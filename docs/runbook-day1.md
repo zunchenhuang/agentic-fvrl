@@ -64,6 +64,12 @@ prints how to list the available tags.
 so build on your desktop with the printed `sudo apptainer build` command and
 `scp` the image over.
 
+If the Mathlib download fails with `OpenSSL ... unregistered scheme`, a static
+curl (downloaded by Mathlib's cache tool because the system curl is old) can't
+find the CA certificates. `stage.sh` now points it at the host bundle
+(`CURL_CA_BUNDLE`). The step stops, instead of compiling Mathlib from source,
+if `Mathlib.olean` is still missing after the download.
+
 Logs: `runs/staging/<step>-<ts>.log`. A step re-runs only when its pins in
 `configs/versions.env` change. Delete `cache/stage/<step>.done` to force it.
 
