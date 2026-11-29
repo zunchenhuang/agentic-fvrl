@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# ctr <image> <command...>
+#
+# Run a command inside containers/<image>.sif with the folder contract:
+#   * only PROJ_ROOT is bound (same path inside and outside the container);
+#   * --containall: no host $HOME, no host /tmp, clean environment;
+#   * HOME inside the container is cache/home (inside the project);
+#   * env.sh is re-sourced inside, so every cache/tmp path points into PROJ_ROOT;
+#   * GPUs are passed through (--nv) when the host has them.
+#
+# Examples:
+#   ctr rl python -c "import vllm; print(vllm.__version__)"
+#   ctr framac frama-c -version
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+# shellcheck source=../env.sh
+source "${here}/../env.sh"
+
+if [[ $# -lt 2 ]]; then
+  images="$(find "${PROJ_CONTAINERS}" -maxdepth 1 -name '*.sif' -printf '%f ' 2>/dev/null | sed 's/\.sif//g')"
+  echo "usage: ctr <image> <command...>   (images: ${images:-none staged})" >&2
+  exit 2
+fi
+
+image="$1"; shift
+sif="${PROJ_CONTAINERS}/${image}.sif"
+[[ -f "${sif}" ]] || { echo "ERROR: ${sif} not found; run scripts/stage.sh containers" >&2; exit 1; }
+command -v apptainer >/dev/null || { echo "ERROR: apptainer not on PATH" >&2; exit 1; }
+
+flags=(--containall --home "${PROJ_FAKE_HOME}" --bind "${PROJ_ROOT}")
+if command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1; then
+  flags+=(--nv)
+fi
+
+# Work in the caller's directory if it is inside the project, else PROJ_ROOT.
+case "${PWD}/" in
+  "${PROJ_ROOT}/"*) workdir="${PWD}" ;;
+  *) workdir="${PROJ_ROOT}" ;;
+esac
+flags+=(--pwd "${workdir}")
+
+# Forward the few variables the inner shell needs; env.sh rebuilds the rest.
+fwd=(PROJ_ONLINE SLURM_JOB_ID SLURM_JOB_NODELIST SLURM_NODEID SLURM_PROCID
+     SLURM_LOCALID SLURM_NTASKS SLURM_CPUS_PER_TASK SLURM_GPUS_ON_NODE
+     CUDA_VISIBLE_DEVICES MASTER_ADDR MASTER_PORT)
+envs=()
+for v in "${fwd[@]}"; do
+  if [[ -n "${!v:-}" ]]; then envs+=(--env "${v}=${!v}"); fi
+done
+
+# shellcheck disable=SC2016  # $1/$@ must expand inside the container, not here
+exec apptainer exec "${flags[@]}" "${envs[@]}" "${sif}" \
+  bash -c 'source "$1/env.sh" && shift && exec "$@"' _ "${PROJ_ROOT}" "$@"

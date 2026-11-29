@@ -1,0 +1,28 @@
+# --- Large / generated artefacts: they live in PROJ_ROOT but never in git ---
+/cache/
+/tmp/
+/venvs/
+/models/
+/runs/
+/third_party/
+/data/raw/
+/data/processed/
+/containers/*.sif
+/lean/.lake/
+/LOCK.local.json
+
+# --- Python ---
+__pycache__/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+
+# --- Editors / OS ---
+.vscode/
+.idea/
+.DS_Store
+
+# --- Slurm logs written next to the scripts by mistake ---
+slurm-*.out

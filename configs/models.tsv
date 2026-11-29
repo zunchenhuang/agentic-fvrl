@@ -1,0 +1,10 @@
+# alias	hf_repo	revision	role
+# Downloaded by `scripts/stage.sh models` into models/base/<alias>.
+# revision "main" is resolved to a commit hash and written to LOCK.json at
+# download time, so runs stay reproducible. IDs marked VERIFY could not be
+# checked from the build machine; staging fails loudly if one is wrong.
+qwen3-0.6b	Qwen/Qwen3-0.6B	main	smoke tests (vLLM on gpu_mig)
+qwen3-1.7b	Qwen/Qwen3-1.7B	main	pilot GRPO policy
+qwen3-8b	Qwen/Qwen3-8B	main	main GRPO policy
+goedel-code-prover-8b	Goedel-LM/Goedel-Code-Prover-8B	main	Lean baseline (VERIFY id)
+qwen3-30b-a3b-instruct	Qwen/Qwen3-30B-A3B-Instruct-2507	main	observability monitor

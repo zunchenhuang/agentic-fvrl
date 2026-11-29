@@ -1,0 +1,61 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.10", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install -e ".[dev]"
+      - run: ruff check src tests
+      - run: pytest
+
+  shell:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y shellcheck
+      - run: bash -n env.sh bin/ctr scripts/*.sh slurm/*.sbatch
+      - run: shellcheck -x -P SCRIPTDIR:. env.sh bin/ctr scripts/*.sh slurm/*.sbatch
+      - name: folder contract (every cache/tmp variable stays inside PROJ_ROOT)
+        run: |
+          set -euo pipefail
+          source ./env.sh
+          for v in TMPDIR HF_HOME TRITON_CACHE_DIR VLLM_CACHE_ROOT ELAN_HOME APPTAINER_CACHEDIR \
+                   XDG_CACHE_HOME UV_CACHE_DIR WANDB_DIR RAY_TMPDIR MATHLIB_CACHE_DIR PIP_CACHE_DIR TORCH_HOME; do
+            case "${!v}" in "$PROJ_ROOT"/*) ;; *) echo "OUTSIDE: $v=${!v}"; exit 1 ;; esac
+          done
+          [[ "${HF_HUB_OFFLINE}" == 1 ]]
+
+  gates-on-real-data:
+    # The gates must accept every reference solution, or they are too strict.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: fetch pinned datasets
+        run: |
+          set -euo pipefail
+          source configs/versions.env
+          fetch() { mkdir -p "$3" && git -C "$3" init -q && git -C "$3" remote add origin "$1" \
+                    && git -C "$3" fetch -q --depth 1 origin "$2" && git -C "$3" checkout -q FETCH_HEAD; }
+          fetch https://github.com/sunblaze-ucb/verina.git "$VERINA_REV" ext/verina
+          fetch https://github.com/fraunhoferfokus/acsl-by-example.git "$ACSL_BY_EXAMPLE_REV" ext/acsl
+      - run: PYTHONPATH=src python -m proofrl.gates.lean corpus ext/verina/datasets/verina > lean-gate.json
+      - run: PYTHONPATH=src python -m proofrl.gates.acsl corpus ext/acsl/StandardAlgorithms > acsl-gate.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gate-corpus-reports
+          path: "*-gate.json"

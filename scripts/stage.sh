@@ -1,0 +1,247 @@
+#!/usr/bin/env bash
+# stage.sh <step> [args]  --  make PROJ_ROOT fully offline-ready.
+#
+# Run on a node WITH internet (Snellius login node, or the `staging`
+# partition via slurm/stage.sbatch). Every step is idempotent: a step whose
+# pins have not changed is skipped (delete cache/stage/<step>.done to force).
+#
+# Steps, in `all` order:
+#   check       tools, network, disk, path lengths
+#   uv          uv (pinned) into venvs/tools
+#   python      Python + venvs/gateway with this package [gateway,dev]
+#   data        VERINA and ACSL by Example at pinned commits -> data/raw
+#   lean        elan + Lean toolchain, lean/ workspace (Mathlib cache, lean-smt), REPL
+#   kimina      Kimina Lean Server at pinned commit -> venvs/kimina
+#   verl        verl source at pinned tag -> third_party/verl
+#   models      Hugging Face weights from configs/models.tsv (optional: aliases...)
+#   containers  rl.sif (pulled) and framac.sif (built)
+#   lock        write LOCK.json (every version, commit, digest actually staged)
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+export PROJ_ONLINE="${PROJ_ONLINE:-1}"
+# shellcheck source=../env.sh
+source "${here}/../env.sh"
+
+STAGE_DIR="${PROJ_CACHE}/stage"
+LOG_DIR="${PROJ_RUNS}/staging"
+mkdir -p "${STAGE_DIR}" "${LOG_DIR}"
+
+log()  { printf '[stage %s] %s\n' "$(date +%H:%M:%S)" "$*"; }
+die()  { printf '[stage] ERROR: %s\n' "$*" >&2; exit 1; }
+need() { command -v "$1" >/dev/null 2>&1 || die "'$1' not found on PATH"; }
+
+# step_done <step> <fingerprint>: true if the step already ran with these pins.
+step_done() { [[ -f "${STAGE_DIR}/$1.done" ]] && [[ "$(cat "${STAGE_DIR}/$1.done")" == "$2" ]]; }
+mark_done() { printf '%s' "$2" > "${STAGE_DIR}/$1.done"; log "$1: done"; }
+
+# fetch_git <url> <rev> <dest>: shallow checkout of an exact commit or tag.
+fetch_git() {
+  local url="$1" rev="$2" dest="$3"
+  if [[ -d "${dest}/.git" ]] && [[ "$(git -C "${dest}" rev-parse HEAD)" == "$(git -C "${dest}" rev-parse "${rev}^{commit}" 2>/dev/null || echo none)" ]]; then
+    log "  ${dest#"${PROJ_ROOT}"/} already at ${rev}"
+    return 0
+  fi
+  mkdir -p "${dest}"
+  git -C "${dest}" init -q
+  git -C "${dest}" remote remove origin 2>/dev/null || true
+  git -C "${dest}" remote add origin "${url}"
+  git -C "${dest}" fetch -q --depth 1 origin "${rev}"
+  git -C "${dest}" checkout -q --force FETCH_HEAD
+  log "  ${dest#"${PROJ_ROOT}"/} -> $(git -C "${dest}" rev-parse --short HEAD)"
+}
+
+# ---------------------------------------------------------------------------
+step_check() {
+  log "check: tools"
+  for t in git curl unzip sha256sum; do need "$t"; done
+  if command -v apptainer >/dev/null; then log "  $(apptainer --version)"; else log "  WARN: apptainer missing (needed for containers)"; fi
+  log "check: network"
+  curl -fsS -o /dev/null --max-time 15 https://github.com || die "no internet here: run staging on a login node or the staging partition"
+  log "check: disk (need ~250 GB: models ~100, containers ~30, Lean/Mathlib ~15, caches)"
+  df -h "${PROJ_ROOT}" | tail -1
+  command -v myquota >/dev/null && myquota || true
+  log "check: path lengths"
+  local ray_base="${PROJ_TMP}/ray/${PROJ_JOB_TAG}"
+  if (( ${#ray_base} > 44 )); then
+    log "  Ray temp base is ${#ray_base} chars (>44): jobs will use a short /tmp symlink into the project (see proj_ray_tmp)"
+  else
+    log "  Ray temp base OK (${#ray_base} chars)"
+  fi
+}
+
+step_uv() {
+  local fp="uv=${UV_VERSION}"
+  if step_done uv "$fp" && [[ -x "${UV_TOOL_BIN_DIR}/uv" ]]; then log "uv: up to date"; return; fi
+  mkdir -p "${UV_TOOL_BIN_DIR}"
+  curl -LsSf "https://astral.sh/uv/${UV_VERSION}/install.sh" \
+    | env UV_INSTALL_DIR="${UV_TOOL_BIN_DIR}" UV_NO_MODIFY_PATH=1 INSTALLER_NO_MODIFY_PATH=1 sh
+  "${UV_TOOL_BIN_DIR}/uv" --version
+  mark_done uv "$fp"
+}
+
+step_python() {
+  need uv
+  local fp; fp="py=${PYTHON_VERSION};pyproject=$(sha256sum "${PROJ_ROOT}/pyproject.toml" | cut -c1-16)"
+  if step_done python "$fp"; then log "python: up to date"; return; fi
+  uv python install "${PYTHON_VERSION}"
+  [[ -x "${PROJ_VENVS}/gateway/bin/python" ]] || uv venv "${PROJ_VENVS}/gateway" --python "${PYTHON_VERSION}"
+  uv pip install --python "${PROJ_VENVS}/gateway/bin/python" -e "${PROJ_ROOT}[gateway,dev]"
+  "${PROJ_VENVS}/gateway/bin/python" -c "import cvc5, fastapi, pyarrow, duckdb; print('gateway venv ok; cvc5', cvc5.__version__ if hasattr(cvc5,'__version__') else '')"
+  mark_done python "$fp"
+}
+
+step_data() {
+  local fp="verina=${VERINA_REV};acsl=${ACSL_BY_EXAMPLE_REV}"
+  if step_done data "$fp"; then log "data: up to date"; return; fi
+  fetch_git https://github.com/sunblaze-ucb/verina.git "${VERINA_REV}" "${PROJ_DATA}/raw/verina"
+  fetch_git https://github.com/fraunhoferfokus/acsl-by-example.git "${ACSL_BY_EXAMPLE_REV}" "${PROJ_DATA}/raw/acsl-by-example"
+  log "  VERINA tasks: $(find "${PROJ_DATA}/raw/verina/datasets/verina" -name task.lean | wc -l)"
+  log "  ACSL by Example .c files: $(find "${PROJ_DATA}/raw/acsl-by-example/StandardAlgorithms" -name '*.c' | wc -l)"
+  mark_done data "$fp"
+}
+
+step_lean() {
+  local lakefile_hash fp
+  lakefile_hash="$(sha256sum "${PROJ_ROOT}/lean/lakefile.lean" | cut -c1-16)"
+  fp="tc=${LEAN_TOOLCHAIN};mathlib=${MATHLIB_REV};smt=${LEAN_SMT_REV};repl=${REPL_REV};lakefile=${lakefile_hash}"
+  if step_done lean "$fp"; then log "lean: up to date"; return; fi
+  if [[ ! -x "${ELAN_HOME}/bin/elan" ]]; then
+    log "lean: installing elan into ${ELAN_HOME#"${PROJ_ROOT}"/}"
+    curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+      | sh -s -- -y --no-modify-path --default-toolchain none
+  fi
+  elan toolchain install "${LEAN_TOOLCHAIN}"
+  elan default "${LEAN_TOOLCHAIN}"
+
+  log "lean: workspace (lake update / Mathlib cache / build) -- can take 20-40 min"
+  (
+    cd "${PROJ_ROOT}/lean"
+    lake update
+    lake exe cache get
+    lake build
+  )
+
+  log "lean: REPL ${REPL_REV}"
+  fetch_git https://github.com/leanprover-community/repl.git "${REPL_REV}" "${PROJ_THIRD_PARTY}/repl"
+  ( cd "${PROJ_THIRD_PARTY}/repl" && lake build )
+
+  # lean-smt loads cvc5 through a Lean plugin; record its path for the gateway.
+  local plugin
+  plugin="$(find "${PROJ_ROOT}/lean/.lake/packages/cvc5" -path '*/build/lib/*' -name 'libcvc5*.so' 2>/dev/null | head -1 || true)"
+  {
+    echo "LEAN_WORKSPACE=${PROJ_ROOT}/lean"
+    echo "LEAN_REPL_BIN=${PROJ_THIRD_PARTY}/repl/.lake/build/bin/repl"
+    echo "LEAN_CVC5_PLUGIN=${plugin}"
+  } > "${STAGE_DIR}/lean.env"
+  [[ -n "${plugin}" ]] || log "  WARN: cvc5 plugin library not found; smt tactic will be tested by smoke_checkers.sh"
+  mark_done lean "$fp"
+}
+
+step_kimina() {
+  need uv
+  local fp="kimina=${KIMINA_REV};py=${PYTHON_VERSION}"
+  if step_done kimina "$fp"; then log "kimina: up to date"; return; fi
+  fetch_git https://github.com/project-numina/kimina-lean-server.git "${KIMINA_REV}" "${PROJ_THIRD_PARTY}/kimina-lean-server"
+  [[ -x "${PROJ_VENVS}/kimina/bin/python" ]] || uv venv "${PROJ_VENVS}/kimina" --python "${PYTHON_VERSION}"
+  uv pip install --python "${PROJ_VENVS}/kimina/bin/python" -e "${PROJ_THIRD_PARTY}/kimina-lean-server[server]"
+  mark_done kimina "$fp"
+}
+
+step_verl() {
+  local fp="verl=${VERL_REV}"
+  if step_done verl "$fp"; then log "verl: up to date"; return; fi
+  fetch_git https://github.com/volcengine/verl.git "${VERL_REV}" "${PROJ_THIRD_PARTY}/verl"
+  mark_done verl "$fp"
+}
+
+step_containers() {
+  need apptainer
+  mkdir -p "${PROJ_CONTAINERS}"
+  local fp_rl="image=${VERL_IMAGE}"
+  if step_done container-rl "$fp_rl" && [[ -f "${PROJ_CONTAINERS}/rl.sif" ]]; then
+    log "containers: rl.sif up to date"
+  else
+    log "containers: pulling ${VERL_IMAGE} -> rl.sif (~20-30 GB, slow)"
+    apptainer pull --force "${PROJ_CONTAINERS}/rl.sif" "${VERL_IMAGE}"
+    mark_done container-rl "$fp_rl"
+  fi
+
+  local fp_fc; fp_fc="def=$(sha256sum "${PROJ_CONTAINERS}/framac.def" | cut -c1-16);fc=${FRAMAC_VERSION};cvc5=${CVC5_VERSION}"
+  if step_done container-framac "$fp_fc" && [[ -f "${PROJ_CONTAINERS}/framac.sif" ]]; then
+    log "containers: framac.sif up to date"
+    return
+  fi
+  log "containers: building framac.sif (opam build, ~30-60 min)"
+  local args=(--build-arg "FRAMAC_VERSION=${FRAMAC_VERSION}" --build-arg "WHY3_VERSION=${WHY3_VERSION}"
+              --build-arg "ALTERGO_VERSION=${ALTERGO_VERSION}" --build-arg "CVC5_VERSION=${CVC5_VERSION}"
+              --build-arg "OCAML_VERSION=${OCAML_VERSION}")
+  if apptainer build --force --fakeroot "${args[@]}" "${PROJ_CONTAINERS}/framac.sif" "${PROJ_CONTAINERS}/framac.def"; then
+    mark_done container-framac "$fp_fc"
+  else
+    cat >&2 <<EOF
+[stage] framac.sif could not be built here (fakeroot is probably not allowed).
+        Build it on any Linux machine where you have root, then copy it over:
+          sudo apptainer build $(printf '%q ' "${args[@]}")framac.sif containers/framac.def
+          scp framac.sif <snellius>:${PROJ_CONTAINERS}/framac.sif
+        then re-run: scripts/stage.sh containers
+EOF
+    return 1
+  fi
+}
+
+step_models() {
+  local py="${PROJ_VENVS}/gateway/bin/python"
+  [[ -x "${py}" ]] || die "run 'stage.sh python' first"
+  local want=("$@")
+  while IFS=$'\t' read -r alias repo rev _role; do
+    [[ -z "${alias}" || "${alias}" == \#* ]] && continue
+    if (( ${#want[@]} )) && [[ ! " ${want[*]} " == *" ${alias} "* ]]; then continue; fi
+    local dest="${PROJ_MODELS}/base/${alias}"
+    if [[ -f "${dest}/.proofrl_revision" ]]; then log "models: ${alias} present ($(cat "${dest}/.proofrl_revision"))"; continue; fi
+    log "models: ${repo}@${rev} -> models/base/${alias}"
+    "${py}" - "${repo}" "${rev}" "${dest}" <<'PY'
+import sys
+from huggingface_hub import HfApi, snapshot_download
+repo, rev, dest = sys.argv[1:4]
+sha = HfApi().model_info(repo, revision=rev).sha
+snapshot_download(repo_id=repo, revision=sha, local_dir=dest,
+                  allow_patterns=["*.json", "*.safetensors", "*.model", "*.txt", "*.py", "*.jinja", "*.tiktoken", "*.md"])
+open(f"{dest}/.proofrl_revision", "w").write(f"{repo}@{sha}\n")
+print(f"  {repo}@{sha}")
+PY
+  done < "${PROJ_ROOT}/configs/models.tsv"
+}
+
+step_lock() {
+  local py="${PROJ_VENVS}/gateway/bin/python"
+  [[ -x "${py}" ]] || py=python3
+  PYTHONPATH="${PROJ_ROOT}/src" "${py}" -m proofrl.lock --out "${PROJ_ROOT}/LOCK.json"
+}
+
+# ---------------------------------------------------------------------------
+main() {
+  local step="${1:-}"; shift || true
+  local log_file
+  log_file="${LOG_DIR}/${step:-help}-$(date +%Y%m%d-%H%M%S).log"
+  case "${step}" in
+    check|uv|python|data|lean|kimina|verl|containers|models|lock)
+      "step_${step}" "$@" 2>&1 | tee -a "${log_file}" ;;
+    all)
+      # Containers last but one: a framac.sif that needs an off-cluster build
+      # must not block models or the lock file.
+      {
+        step_check; step_uv; step_python; step_data; step_lean; step_kimina
+        step_verl; step_models "$@"
+        rc=0
+        step_containers || rc=$?
+        step_lock
+        (( rc == 0 )) || { log "containers incomplete (see above)"; exit "${rc}"; }
+      } 2>&1 | tee -a "${log_file}" ;;
+    *)
+      sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+      exit 2 ;;
+  esac
+  log "log: ${log_file#"${PROJ_ROOT}"/}"
+}
+main "$@"
