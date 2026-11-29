@@ -94,6 +94,13 @@ export RAY_USAGE_STATS_ENABLED=0
 export ELAN_HOME="${PROJ_CACHE}/elan"
 export MATHLIB_CACHE_DIR="${PROJ_CACHE}/mathlib"
 
+# --- cvc5 + Why3 (used inside framac.sif) -------------------------------------
+# Pinned static cvc5 from third_party (pull mode), and a Why3 prover config kept
+# in the project instead of ~/.why3.conf.
+if [[ -f "${PROJ_CACHE}/why3/why3.conf" ]]; then
+  export WHY3CONFIG="${PROJ_CACHE}/why3/why3.conf"
+fi
+
 # --- Containers --------------------------------------------------------------------
 export APPTAINER_CACHEDIR="${PROJ_CACHE}/apptainer"
 export APPTAINER_TMPDIR="${PROJ_TMP}/apptainer-build"
@@ -104,6 +111,7 @@ _proj_prepend_path() {
   case ":${PATH}:" in *":$1:"*) ;; *) PATH="$1:${PATH}" ;; esac
 }
 _proj_prepend_path "${ELAN_HOME}/bin"
+if [[ -d "${PROJ_THIRD_PARTY}/cvc5/bin" ]]; then _proj_prepend_path "${PROJ_THIRD_PARTY}/cvc5/bin"; fi
 _proj_prepend_path "${UV_TOOL_BIN_DIR}"
 _proj_prepend_path "${PROJ_ROOT}/bin"
 export PATH

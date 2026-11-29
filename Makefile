@@ -5,7 +5,7 @@ SHELL := /bin/bash
 
 PY ?= $(if $(wildcard venvs/gateway/bin/python),venvs/gateway/bin/python,python3)
 
-.PHONY: help probe stage stage-job stage-% agent-dry agent-dry-real agent-eval probe-gpu smoke-gpu smoke-checkers test lint audit-start audit clean-tmp
+.PHONY: cpu-% help probe stage stage-job stage-% agent-dry agent-dry-real agent-eval probe-gpu smoke-gpu smoke-checkers test lint audit-start audit clean-tmp
 
 help:  ## list targets
 	@grep -hE '^[a-zA-Z_%-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "  %-16s %s\n", $$1, $$2}'
@@ -42,6 +42,9 @@ agent-dry-real:  ## same scripted episodes, real Lean + Frama-C (validates tool 
 	  --policy scripted --script configs/dryrun/lean_verina_basic_1.json --keep-work
 	source env.sh && PYTHONPATH=src $(PY) -m agentic_fvrl.agent.run --run-id dry-real-c --family c --tasks acsl/Nonmutating/find \
 	  --policy scripted --script configs/dryrun/c_find.json --keep-work
+
+cpu-%:  ## run a make target as a cbuild job (cheap CPU), e.g. make cpu-smoke-checkers
+	mkdir -p runs/slurm && sbatch slurm/cpu.sbatch $*
 
 agent-eval:  ## submit agent evaluation (vLLM + parallel episodes), e.g. FAMILY=c MODEL=qwen3-8b LIMIT=20 make agent-eval
 	mkdir -p runs/slurm && sbatch slurm/agent_eval.sbatch

@@ -15,7 +15,8 @@
 #   mkdir -p runs/slurm
 #   FAMILY=lean MODEL=qwen3-8b LIMIT=20 SAMPLES=2 sbatch slurm/agent_eval.sbatch
 #   FAMILY=c    MODEL=qwen3-8b                   sbatch slurm/agent_eval.sbatch
-# SBU: gpu_a100 = 128 SBU per GPU-hour -> at most 4 h x 128 = 512 SBU per job.
+# SBU: gpu_a100 bills max(128 per GPU, 7.11 per core) per hour: 1 GPU + 18 cores = 128 SBU/h,
+#      so at most 4 h x 128 = 512 SBU per job. More than 18 cores per GPU costs extra.
 set -euo pipefail
 cd "${SLURM_SUBMIT_DIR}"
 # shellcheck source=../env.sh

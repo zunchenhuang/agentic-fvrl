@@ -167,6 +167,58 @@ step_containers() {
     mark_done container-rl "$fp_rl"
   fi
 
+  if [[ "${FRAMAC_SOURCE:-pull}" == "pull" ]]; then
+    stage_framac_pull
+  else
+    stage_framac_build
+  fi
+}
+
+# Pull mode: official Frama-C image + pinned cvc5 static binary + project-local Why3 config.
+stage_framac_pull() {
+  local fp="image=${FRAMAC_IMAGE};cvc5=${CVC5_VERSION}"
+  if step_done container-framac "$fp" && [[ -f "${PROJ_CONTAINERS}/framac.sif" && -f "${PROJ_CACHE}/why3/why3.conf" ]]; then
+    log "containers: framac.sif up to date"
+    return
+  fi
+  log "containers: pulling ${FRAMAC_IMAGE} -> framac.sif"
+  if ! apptainer pull --force "${PROJ_CONTAINERS}/framac.sif" "${FRAMAC_IMAGE}"; then
+    cat >&2 <<EOF
+[stage] could not pull ${FRAMAC_IMAGE}. List the available tags on the login node:
+          curl -s 'https://hub.docker.com/v2/repositories/framac/frama-c/tags?page_size=50' | grep -o '"name":"[^"]*"'
+        set FRAMAC_IMAGE in configs/versions.env to one of them (33.x preferred), then re-run.
+EOF
+    return 1
+  fi
+
+  log "containers: cvc5 ${CVC5_VERSION} static binary -> third_party/cvc5"
+  local dest="${PROJ_THIRD_PARTY}/cvc5-${CVC5_VERSION}" zip="${PROJ_TMP}/cvc5-${CVC5_VERSION}.zip"
+  if [[ ! -x "${dest}/bin/cvc5" ]]; then
+    curl -fsSL -o "${zip}" "https://github.com/cvc5/cvc5/releases/download/cvc5-${CVC5_VERSION}/cvc5-Linux-x86_64-static.zip"
+    rm -rf "${PROJ_TMP}/cvc5-unzip" && mkdir -p "${PROJ_TMP}/cvc5-unzip" "${dest}/bin"
+    unzip -q "${zip}" -d "${PROJ_TMP}/cvc5-unzip"
+    install -m 0755 "$(find "${PROJ_TMP}/cvc5-unzip" -type f -path '*/bin/cvc5' | head -1)" "${dest}/bin/cvc5"
+    rm -rf "${zip}" "${PROJ_TMP}/cvc5-unzip"
+  fi
+  ln -sfn "cvc5-${CVC5_VERSION}" "${PROJ_THIRD_PARTY}/cvc5"
+  "${dest}/bin/cvc5" --version | head -1
+
+  log "containers: Why3 prover detection -> cache/why3/why3.conf"
+  mkdir -p "${PROJ_CACHE}/why3"
+  # The image's own solvers plus our cvc5 (on PATH via env.sh inside the container).
+  ctr framac why3 config detect -C "${PROJ_CACHE}/why3/why3.conf"
+  ctr framac frama-c -version
+  if ctr framac why3 config list-provers -C "${PROJ_CACHE}/why3/why3.conf" | grep -i cvc5; then
+    mark_done container-framac "$fp"
+  else
+    log "  WARN: Why3 in this image did not register cvc5 ${CVC5_VERSION}; WP cannot use it."
+    log "        Try a newer FRAMAC_IMAGE, or FRAMAC_SOURCE=build on a machine with root."
+    return 1
+  fi
+}
+
+# Build mode: containers/framac.def (needs root or fakeroot -- not available on Snellius).
+stage_framac_build() {
   local fp_fc; fp_fc="def=$(sha256sum "${PROJ_CONTAINERS}/framac.def" | cut -c1-16);fc=${FRAMAC_VERSION};cvc5=${CVC5_VERSION}"
   if step_done container-framac "$fp_fc" && [[ -f "${PROJ_CONTAINERS}/framac.sif" ]]; then
     log "containers: framac.sif up to date"
@@ -180,11 +232,11 @@ step_containers() {
     mark_done container-framac "$fp_fc"
   else
     cat >&2 <<EOF
-[stage] framac.sif could not be built here (fakeroot is probably not allowed).
-        Build it on any Linux machine where you have root, then copy it over:
+[stage] framac.sif could not be built here (fakeroot is not allowed on Snellius).
+        Either set FRAMAC_SOURCE=pull in configs/versions.env (default), or build on a
+        Linux machine where you have root and copy the image over:
           sudo apptainer build $(printf '%q ' "${args[@]}")framac.sif containers/framac.def
           scp framac.sif <snellius>:${PROJ_CONTAINERS}/framac.sif
-        then re-run: scripts/stage.sh containers
 EOF
     return 1
   fi

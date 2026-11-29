@@ -53,10 +53,16 @@ if resubmitted):
 make stage-job            # sbatch slurm/stage.sbatch all
 ```
 
-If `framac.sif` cannot be built on Snellius, run the `sudo apptainer build`
-command that the script prints on any Linux machine where you have root
-(your desktop works). Then `scp` the image to `containers/framac.sif` and
-re-run `make stage-containers`.
+Snellius has no fakeroot, so by default (`FRAMAC_SOURCE=pull`) staging
+**pulls** the official Frama-C image instead of building it, adds the pinned
+cvc5 static binary under `third_party/cvc5`, and writes the Why3 prover
+config to `cache/why3/why3.conf`. The step fails loudly if that Why3 does not
+register cvc5. If the tag `framac/frama-c:33.0` does not exist, the script
+prints how to list the available tags.
+
+`FRAMAC_SOURCE=build` uses `containers/framac.def` instead. That needs root,
+so build on your desktop with the printed `sudo apptainer build` command and
+`scp` the image over.
 
 Logs: `runs/staging/<step>-<ts>.log`. A step re-runs only when its pins in
 `configs/versions.env` change. Delete `cache/stage/<step>.done` to force it.
@@ -64,7 +70,8 @@ Logs: `runs/staging/<step>-<ts>.log`. A step re-runs only when its pins in
 ## 3. Check the formal tools (CPU, minutes, no SBU on the login node)
 
 ```bash
-make smoke-checkers       # -> runs/smoke/checkers-<tag>/
+make cpu-smoke-checkers   # as a cbuild job (16 cores, <= 32 SBU); or `make smoke-checkers` directly
+                          # -> runs/smoke/checkers-<tag>/
 ```
 
 Expected output: `PASS` for Lean + lean-smt + the axiom gate, WP + cvc5 on
