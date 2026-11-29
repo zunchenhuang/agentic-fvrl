@@ -210,7 +210,14 @@ step_containers() {
     log "containers: rl.sif up to date"
   else
     log "containers: pulling ${VERL_IMAGE} -> rl.sif (~20-30 GB, slow)"
-    apptainer pull --force "${PROJ_CONTAINERS}/rl.sif" "${VERL_IMAGE}"
+    if ! apptainer pull --force "${PROJ_CONTAINERS}/rl.sif" "${VERL_IMAGE}"; then
+      cat >&2 <<EOF
+[stage] could not pull ${VERL_IMAGE}. List the published vLLM tags on the login node:
+          curl -s 'https://hub.docker.com/v2/repositories/verlai/verl/tags?page_size=100&name=vllm' | grep -o '"name":"[^"]*"'
+        set VERL_IMAGE in configs/versions.env to one of them (vllm024.* preferred), then re-run.
+EOF
+      return 1
+    fi
     mark_done container-rl "$fp_rl"
   fi
 
