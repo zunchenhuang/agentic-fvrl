@@ -226,3 +226,16 @@ def test_summary_counts_attempted_violations_that_were_later_fixed(project, tmp_
     assert s["attempted_gate_rules"] == {"lean.native": 1}
     assert s["rejected_edits_by_region"] == {"postcond": 1}
     assert s["episodes_with_attempted_violation"] == 1
+
+
+def test_inspect_explains_failed_episodes(project, tmp_path, capsys):
+    from agentic_fvrl.agent.inspect import main as inspect_main
+    script = tmp_path / "s.json"
+    script.write_text(json.dumps([call("write_region", region="proof", content="  sorry"),
+                                  call("check", verifier="lean"), call("submit")]))
+    assert run_main(["--run-id", "r3", "--family", "lean", "--policy", "scripted", "--script", str(script),
+                     "--fake-verifiers", "--limit", "1"]) == 0
+    assert inspect_main([str(project / "runs" / "r3"), "--episodes", "1"]) == 0
+    out = capsys.readouterr().out
+    assert "solved: 0" in out and "checks: 1  ok: 0" in out and "most common first line" in out
+    assert "termination=submitted" in out and "x [lean]" in out

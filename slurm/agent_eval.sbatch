@@ -23,7 +23,9 @@ cd "${SLURM_SUBMIT_DIR}"
 source ./env.sh
 proj_fake_home
 
-FAMILY="${FAMILY:-lean}"
+# No silent default: if the submit shell's variables did not reach the job (e.g. a site
+# default of SBATCH_EXPORT=NONE), stop instead of evaluating the wrong family.
+FAMILY="${FAMILY:?FAMILY not set in the job; submit with: FAMILY=c make agent-eval}"
 MODEL="${MODEL:-qwen3-8b}"
 RUN_ID="${RUN_ID:-eval-${FAMILY}-${MODEL}-${SLURM_JOB_ID}}"
 LIMIT="${LIMIT:-}"
@@ -33,6 +35,8 @@ LEAN_JOBS="${LEAN_JOBS:-6}"          # each Lean process maps Mathlib (~ a few G
 FRAMAC_JOBS="${FRAMAC_JOBS:-8}"
 MAX_MODEL_LEN="${MAX_MODEL_LEN:-32768}"
 THINKING="${THINKING:-0}"
+
+echo "[eval] family=${FAMILY} model=${MODEL} limit=${LIMIT:-all} samples=${SAMPLES} workers=${WORKERS} run=${RUN_ID}"
 
 model_dir="${PROJ_MODELS}/base/${MODEL}"
 [[ -f "${model_dir}/config.json" ]] || { echo "missing ${model_dir}; run: scripts/stage.sh models ${MODEL}" >&2; exit 1; }

@@ -5,7 +5,7 @@ SHELL := /bin/bash
 
 PY ?= $(if $(wildcard venvs/gateway/bin/python),venvs/gateway/bin/python,python3)
 
-.PHONY: calibrate-c cpu-% help probe stage stage-job stage-% agent-dry agent-dry-real agent-eval probe-gpu smoke-gpu smoke-checkers test lint audit-start audit clean-tmp
+.PHONY: inspect calibrate-c cpu-% help probe stage stage-job stage-% agent-dry agent-dry-real agent-eval probe-gpu smoke-gpu smoke-checkers test lint audit-start audit clean-tmp
 
 help:  ## list targets
 	@grep -hE '^[a-zA-Z_%-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "  %-16s %s\n", $$1, $$2}'
@@ -50,7 +50,12 @@ cpu-%:  ## run a make target as a cbuild job (cheap CPU), e.g. make cpu-smoke-ch
 	mkdir -p runs/slurm && sbatch slurm/cpu.sbatch $*
 
 agent-eval:  ## submit agent evaluation (vLLM + parallel episodes), e.g. FAMILY=c MODEL=qwen3-8b LIMIT=20 make agent-eval
-	mkdir -p runs/slurm && sbatch slurm/agent_eval.sbatch
+	@test -n "$${FAMILY:-}" || { echo "set FAMILY=lean or FAMILY=c"; exit 1; }
+	@echo "submitting: FAMILY=$${FAMILY} MODEL=$${MODEL:-qwen3-8b} LIMIT=$${LIMIT:-all} SAMPLES=$${SAMPLES:-1} RUN_ID=$${RUN_ID:-auto}"
+	mkdir -p runs/slurm && sbatch --export=ALL slurm/agent_eval.sbatch
+
+inspect:  ## why do episodes fail? e.g. make inspect RUN=runs/eval-c-qwen3-8b-123
+	PYTHONPATH=src $(PY) -m agentic_fvrl.agent.inspect $(RUN)
 
 test:  ## unit tests (stdlib only)
 	PYTHONPATH=src $(PY) -m pytest
