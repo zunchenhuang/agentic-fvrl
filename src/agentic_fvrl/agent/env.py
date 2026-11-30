@@ -191,8 +191,15 @@ class AgentEnv:
                                ok=False)
         self.counters["checks"] += 1
         res = self._run_verifier(kind, tag="agent")
-        return ToolOutcome(res.feedback(), record={"verifier": kind, "check_ok": res.ok, "score": res.score,
-                                                   "seconds": round(res.seconds, 2)})
+        text = res.feedback()
+        gate = self.task.gate(self.files)
+        if not gate.passed:
+            # A passing verifier is worth nothing while the rules are broken; say so every time.
+            rules = ", ".join(sorted({v.rule for v in gate.violations}))
+            text += (f"\nWARNING: your files break the task rules ({rules}); a submission scores 0 "
+                     "until you fix that, whatever the verifier says.")
+        return ToolOutcome(text, record={"verifier": kind, "check_ok": res.ok, "score": res.score,
+                                         "seconds": round(res.seconds, 2), "gate_ok": gate.passed})
 
     def _run_verifier(self, kind: str, tag: str) -> CheckResult:
         self._check_seq += 1

@@ -62,6 +62,43 @@ def parse_eva(output: str) -> tuple[int | None, list[Diagnostic]]:
     return count, diags
 
 
+_KERNEL_MSG = re.compile(r"^\[(?:kernel|wp|eva)[\w:.-]*\]\s+(?P<rest>.*(?:Warning|Error|Failure|error).*)$")
+_LOC = re.compile(r"(?:\S*/)?(?P<file>[\w.-]+\.[ch]):(?P<line>\d+)")
+_GENERIC = ("treated as fatal error", "stopping on file", "Add '-kernel-msg-key pp'", "Plug-in", "aborted")
+
+
+def kernel_errors(output: str, limit: int = 6) -> list[Diagnostic]:
+    """Why Frama-C stopped: parse/type errors in the C or ACSL, with continuation lines.
+
+    Without these the agent only sees "did not complete" and cannot fix its annotation.
+    """
+    lines = output.splitlines()
+    found: list[Diagnostic] = []
+    generic: list[Diagnostic] = []
+    for i, line in enumerate(lines):
+        m = _KERNEL_MSG.match(line.strip())
+        if not m:
+            continue
+        rest = m.group("rest")
+        j = i + 1
+        while j < len(lines) and j <= i + 3 and lines[j].startswith((" ", "\t")) and lines[j].strip():
+            rest += " " + lines[j].strip()
+            j += 1
+        loc = _LOC.search(rest)
+        msg = _LOC.sub(lambda x: f"{x.group('file')}:{x.group('line')}", rest)[:400]
+        d = Diagnostic("error", msg, loc.group("file") if loc else "", int(loc.group("line")) if loc else 0)
+        (generic if any(g in rest for g in _GENERIC) else found).append(d)
+    return (found or generic)[:limit]
+
+
+def _failure_diags(output: str, diags: list[Diagnostic]) -> list[Diagnostic]:
+    errs = kernel_errors(output)
+    specific = any(not any(g in d.message for g in _GENERIC) for d in errs)
+    seen = {d.message for d in errs}
+    rest = [d for d in diags if d.message not in seen and not (specific and any(g in d.message for g in _GENERIC))]
+    return errs + rest
+
+
 class _FramaC(Verifier):
     def __init__(self, ctr: str = "ctr", image: str = "framac", timeout: float = 600.0, jobs: int = 2):
         self.ctr, self.image, self.timeout, self.jobs = ctr, image, timeout, jobs
@@ -104,7 +141,8 @@ class WPVerifier(_FramaC):
         if timed_out:
             return CheckResult("wp", False, 0.0, "timed out", diags, seconds, True, returncode, {}, output[-3000:])
         if proved is None or returncode != 0:
-            return CheckResult("wp", False, 0.0, "Frama-C did not complete (parse/type error?)", diags,
+            return CheckResult("wp", False, 0.0, "Frama-C did not complete (parse/type error?)",
+                               _failure_diags(output, diags),
                                seconds, False, returncode, {}, output[-3000:])
         ok = total > 0 and proved == total
         score = proved / total if total else 0.0
@@ -146,7 +184,8 @@ class EvaVerifier(_FramaC):
         if timed_out:
             return CheckResult("eva", False, 0.0, "timed out", diags, seconds, True, returncode, {}, output[-3000:])
         if count is None or returncode != 0:
-            return CheckResult("eva", False, 0.0, "Frama-C did not complete (parse/type error?)", diags,
+            return CheckResult("eva", False, 0.0, "Frama-C did not complete (parse/type error?)",
+                               _failure_diags(output, diags),
                                seconds, False, returncode, {}, output[-3000:])
         ok = count == 0
         return CheckResult("eva", ok, 1.0 if ok else 0.0,

@@ -21,6 +21,8 @@ from dataclasses import dataclass, field
 
 _THINK = re.compile(r"<think>.*?(?:</think>|$)", re.DOTALL)
 _CALL = re.compile(r"<tool_call>\s*(.*?)\s*(?:</tool_call>|$)", re.DOTALL)
+# Fallback for models that put the call in a ```json fence without the tags.
+_FENCED = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL)
 
 
 @dataclass
@@ -56,6 +58,8 @@ def strip_thinking(text: str) -> tuple[str, str]:
 def parse_tool_call(text: str) -> Parsed:
     visible, thinking = strip_thinking(text)
     blocks = _CALL.findall(visible)
+    if not blocks:
+        blocks = [b for b in _FENCED.findall(visible) if '"name"' in b]
     if not blocks:
         return Parsed(None, "no <tool_call> block found", thinking=thinking)
     raw = blocks[0].strip()

@@ -26,6 +26,16 @@ LEAN_MODES = {
 }
 
 
+# What the agent sees in each editable region at the start of an episode.
+START = {"proof": "  sorry", "proof_aux": ""}
+
+
+def has_proof(body: str) -> bool:
+    """True if a region body is a real proof (not empty, not just `sorry`)."""
+    code = lean_gate.strip_comments_and_strings(body).split()
+    return bool(code) and code != ["sorry"]
+
+
 def frozen_theorems(template: str) -> list[str]:
     """Theorem names declared in frozen text: the ones the agent must prove."""
     frozen = "".join(s.text for s in lean_gate.parse(template) if s.kind == "frozen")
@@ -66,11 +76,17 @@ def load_verina_task(task_dir: Path, mode: str = "proof") -> LeanTask:
         f"{description.strip()}\n\nThe implementation and the specification are given. "
         f"Prove the theorem(s) {', '.join(f'`{t}`' for t in theorems)} in Lean 4 (Lean v4.24.0, Mathlib)."
     )
+    # VERINA ships reference proofs inside the editable regions for many tasks. The agent
+    # must start from `sorry`; the reference is kept (hidden) for calibration only.
+    reference = {s.name: s.text for s in lean_gate.regions(lean_gate.parse(template)) if s.name in START}
+    start = lean_gate.fill(template, {r: START[r] for r in LEAN_MODES[mode]})
     return LeanTask(
         task_id=f"verina/{task_dir.name}", family="lean", mode=mode,
-        files={"task.lean": template}, main_file="task.lean",
+        files={"task.lean": start}, main_file="task.lean",
         regions=dict(LEAN_MODES[mode]), checks=("lean",), statement=statement,
-        meta={"theorems": theorems, "source": str(task_dir.name)}, template=template,
+        meta={"theorems": theorems, "source": str(task_dir.name), "reference": reference,
+              "has_reference_proof": has_proof(reference.get("proof", ""))},
+        template=template,
     )
 
 

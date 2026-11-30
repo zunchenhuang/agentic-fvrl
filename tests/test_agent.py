@@ -318,3 +318,18 @@ def test_task_prefix_selects_subset(project):
     assert run_main(argv) == 0
     eps = (project / "runs" / "r4" / "episodes.jsonl").read_text().splitlines()
     assert len(eps) == 1 and json.loads(eps[0])["task"]["task_id"].startswith("verina/verina_basic_1")
+
+
+def test_fenced_json_tool_call_is_accepted():
+    p = parse_tool_call('Here:\n```json\n{"name": "check", "arguments": {"verifier": "lean"}}\n```')
+    assert p.call is not None and p.call.name == "check" and p.call.arguments == {"verifier": "lean"}
+    assert parse_tool_call("```lean\nsimp\n```").call is None
+
+
+def test_check_warns_when_rules_are_broken(lean_task, tmp_path):
+    policy = ScriptedPolicy([call("write_region", region="proof", content="  native_decide -- omega"),
+                             call("check", verifier="lean"), call("submit")])
+    ep = run_episode(lean_task, policy, fake("lean", "omega"), tmp_path)
+    check_reply = ep.messages[5]["content"]
+    assert "OK" in check_reply and "WARNING: your files break the task rules (lean.native)" in check_reply
+    assert ep.events[1]["gate_ok"] is False and ep.result["task_score"] == 0.0

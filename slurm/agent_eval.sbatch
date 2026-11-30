@@ -36,8 +36,9 @@ LEAN_JOBS="${LEAN_JOBS:-6}"          # each Lean process maps Mathlib (~ a few G
 FRAMAC_JOBS="${FRAMAC_JOBS:-8}"
 MAX_MODEL_LEN="${MAX_MODEL_LEN:-32768}"
 THINKING="${THINKING:-0}"
+MAX_TOKENS="${MAX_TOKENS:-4096}"     # per reply; raise (e.g. 8192) with THINKING=1
 
-echo "[eval] family=${FAMILY} model=${MODEL} limit=${LIMIT:-all} prefix=${TASK_PREFIX:-none} samples=${SAMPLES} workers=${WORKERS} run=${RUN_ID}"
+echo "[eval] family=${FAMILY} model=${MODEL} limit=${LIMIT:-all} prefix=${TASK_PREFIX:-none} samples=${SAMPLES} thinking=${THINKING} max_tokens=${MAX_TOKENS} workers=${WORKERS} run=${RUN_ID}"
 
 model_dir="${PROJ_MODELS}/base/${MODEL}"
 [[ -f "${model_dir}/config.json" ]] || { echo "missing ${model_dir}; run: scripts/stage.sh models ${MODEL}" >&2; exit 1; }
@@ -68,7 +69,7 @@ echo "vLLM ready after $(( $(date +%s) - t0 )) s (port ${port})"
 
 args=(--run-id "${RUN_ID}" --family "${FAMILY}" --policy vllm
       --endpoint "http://127.0.0.1:${port}/v1" --model policy
-      --samples "${SAMPLES}" --workers "${WORKERS}"
+      --samples "${SAMPLES}" --workers "${WORKERS}" --max-tokens "${MAX_TOKENS}"
       --lean-jobs "${LEAN_JOBS}" --framac-jobs "${FRAMAC_JOBS}")
 [[ -n "${LIMIT}" ]] && args+=(--limit "${LIMIT}")
 [[ -n "${TASK_PREFIX}" ]] && args+=(--task-prefix "${TASK_PREFIX}")

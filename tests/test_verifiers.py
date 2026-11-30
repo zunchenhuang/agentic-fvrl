@@ -187,3 +187,23 @@ def test_lean_feedback_hides_linter_noise_and_redundant_axiom_check():
     r2 = LeanVerifier.interpret("x.lean:1:0: info: 'insertionSort_spec_satisfied' depends on axioms: [sorryAx]\n",
                                 ["insertionSort_spec_satisfied"])
     assert not r2.ok and "axiom check failed" in r2.summary and "axiom check" in r2.feedback()
+
+
+FRAMAC_ANNOT_ERROR = """\
+[kernel] Parsing equal_range.c (with preprocessing)
+[kernel:annot-error] /p/runs/x/work/agent-01-wp/equal_range.c:6: Warning:
+  unexpected token 'lower_bound'
+[kernel] User Error: warning annot-error treated as fatal error.
+[kernel] User Error: stopping on file "equal_range.c" that has errors.
+"""
+
+
+def test_framac_parse_errors_reach_the_agent():
+    r = WPVerifier.interpret(FRAMAC_ANNOT_ERROR, returncode=1)
+    fb = r.feedback()
+    assert not r.ok and "did not complete" in r.summary
+    assert "equal_range.c:6" in fb and "unexpected token 'lower_bound'" in fb
+    assert "/p/runs" not in fb                                       # no host paths
+    assert "treated as fatal" not in fb                              # the generic line is dropped
+    r = EvaVerifier.interpret("[kernel] User Error: warning annot-error treated as fatal error.\n", returncode=1)
+    assert "treated as fatal" in r.feedback()                        # ...unless it is all there is

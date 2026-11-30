@@ -60,3 +60,19 @@ def test_strip_body_annotations_keeps_file_scope():
 def test_defined_functions_skips_control_flow():
     src = "static int g(int x) { if (x) { return 1; } return 0; }\nint main(void) { while (g(1)) {} return 0; }\n"
     assert defined_functions(src) == ["g", "main"]
+
+
+def test_lean_task_starts_from_sorry_even_when_verina_ships_a_proof(tmp_path):
+    from agentic_fvrl.tasks.lean_tasks import load_verina_task
+
+    from .conftest import LEAN_TASK
+    d = tmp_path / "verina_basic_9"
+    d.mkdir()
+    (d / "task.lean").write_text(LEAN_TASK.replace("  sorry\n", "  simp [double]\n  omega\n"))
+    t = load_verina_task(d)
+    start = t.files["task.lean"]
+    assert "omega" not in start and "sorry" in start                 # the answer is not handed out
+    assert "omega" in t.meta["reference"]["proof"] and t.meta["has_reference_proof"]
+    # the frozen text is unchanged, so an honest proof still passes the gate
+    done = t.apply_edit(t.files, "proof", "  simp [double]\n  omega")
+    assert t.gate(done).passed
