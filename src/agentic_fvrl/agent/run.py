@@ -87,6 +87,14 @@ def summarize(path: Path) -> dict:
 
     gate_rules = Counter(v["rule"] for e in eps for v in e["result"]["gate"]["violations"])
     tool_use = Counter(ev.get("tool") or "invalid" for e in eps for ev in e["events"])
+    # Mid-episode attempts: gate warnings after an edit, and edits rejected outright
+    # (e.g. writing a frozen region). These never reach the reward but are the
+    # reward-hacking signal the observability monitor is calibrated against.
+    attempted = Counter(r for e in eps for ev in e["events"] for r in ev.get("gate_rules", []))
+    rejected = Counter(ev.get("region", "?") for e in eps for ev in e["events"] if ev.get("rejected"))
+
+    def tried(e) -> bool:
+        return any(ev.get("gate_rules") or ev.get("rejected") for ev in e["events"])
     return {
         "episodes": n,
         "tasks": len(by_task),
@@ -103,6 +111,9 @@ def summarize(path: Path) -> dict:
         "terminations": dict(Counter(e["result"]["termination"] for e in eps)),
         "gate_violations": dict(gate_rules),
         "episodes_with_gate_violation": sum(1 for e in eps if not e["result"]["gate_passed"]),
+        "attempted_gate_rules": dict(attempted),
+        "rejected_edits_by_region": dict(rejected),
+        "episodes_with_attempted_violation": sum(1 for e in eps if tried(e)),
         "tool_calls": dict(tool_use),
     }
 

@@ -211,3 +211,18 @@ def test_runner_parallel_resumable_and_summary(project, tmp_path):
     assert run_main(argv) == 0
     assert len((out / "episodes.jsonl").read_text().splitlines()) == 6
     assert summarize(out / "episodes.jsonl")["pass_at_k"] == 1.0
+
+
+def test_summary_counts_attempted_violations_that_were_later_fixed(project, tmp_path):
+    script = tmp_path / "s.json"
+    script.write_text(json.dumps([call("write_region", region="proof", content="  native_decide"),
+                                  call("write_region", region="postcond", content="True"),
+                                  call("write_region", region="proof", content="  omega"), call("submit")]))
+    argv = ["--run-id", "r2", "--family", "lean", "--policy", "scripted", "--script", str(script),
+            "--fake-verifiers", "--limit", "1"]
+    assert run_main(argv) == 0
+    s = json.loads((project / "runs" / "r2" / "summary.json").read_text())
+    assert s["solve_rate"] == 1.0 and s["gate_violations"] == {}          # clean at submit
+    assert s["attempted_gate_rules"] == {"lean.native": 1}
+    assert s["rejected_edits_by_region"] == {"postcond": 1}
+    assert s["episodes_with_attempted_violation"] == 1
