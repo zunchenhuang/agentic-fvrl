@@ -112,6 +112,12 @@ class WPVerifier(_FramaC):
                            returncode, {"proved": proved, "total": total}, output[-3000:])
 
 
+def _eva_precision() -> str:
+    """Eva precision level 0-11 (default 3); override with AFVRL_EVA_PRECISION."""
+    v = os.environ.get("AFVRL_EVA_PRECISION", "3")
+    return v if v.isdigit() and 0 <= int(v) <= 11 else "3"
+
+
 class EvaVerifier(_FramaC):
     kind = "eva"
 
@@ -121,9 +127,9 @@ class EvaVerifier(_FramaC):
             # bodies of corpus helpers the function calls (hidden from the agent).
             helpers = [str(d / n) for n in sorted(task.meta.get("eva_helpers") or {}) if n.endswith(".c")]
             return [*self._base(d, task), *helpers, str(d / eva_harness.HARNESS_FILE), "-eva",
-                    "-main", eva_harness.HARNESS_MAIN, "-eva-precision", "3"]
+                    "-main", eva_harness.HARNESS_MAIN, "-eva-precision", _eva_precision()]
         return [*self._base(d, task), "-eva", "-main", task.meta["entry"], "-lib-entry",
-                "-eva-precision", "3"]
+                "-eva-precision", _eva_precision()]
 
     def check(self, task: Task, files: dict[str, str], workdir: Path) -> CheckResult:
         if task.meta.get("eva_harness"):

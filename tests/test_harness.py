@@ -20,6 +20,7 @@ def test_generated_harness_is_bounded_and_well_formed():
     assert '#include "find.h"' in src and '#include "__fc_builtin.h"' in src
     assert f"static value_type afv_arg0[{harness.AFV_W}];" in src
     assert "Frama_C_unsigned_int_interval(0u, 8u)" in src
+    assert "//@ split afv_arg1;" in src
     assert "Frama_C_interval(-1000, 1000)" in src
     assert "(void)find(afv_arg0, afv_arg1, afv_arg2);" in src
     assert f"int {harness.HARNESS_MAIN}(void)" in src

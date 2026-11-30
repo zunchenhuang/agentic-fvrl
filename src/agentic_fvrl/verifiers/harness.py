@@ -90,6 +90,10 @@ def generate(header: str, sources: list[str], entry: str, width: int = AFV_W, vb
             args.append(var)
         elif p.base == "size_type":
             setup.append(f"  size_type {var} = (size_type)Frama_C_unsigned_int_interval(0u, {width}u);")
+            # Analyse each length separately: intervals are non-relational, so with n and
+            # the loop index both ranging over [0, w] Eva loses i < n and reports false
+            # out-of-bounds alarms (e.g. a[middle] in lower_bound, a+i in search/equal).
+            setup.append(f"  //@ split {var};")
             args.append(var)
         elif p.base == "value_type":
             setup.append(f"  value_type {var} = (value_type)Frama_C_interval(-{vbound}, {vbound});")
