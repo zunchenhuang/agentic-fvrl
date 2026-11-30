@@ -213,3 +213,29 @@ def test_framac_unrecognised_failure_shows_output_tail():
     out = "[kernel] Parsing /p/work/x/min_element.c (with preprocessing)\nFatal error: exception Not_found\n"
     fb = WPVerifier.interpret(out, returncode=125).feedback()
     assert "Fatal error: exception Not_found" in fb and "/p/work" not in fb
+
+
+# Real Snellius output: a loop annotation placed inside the loop body.
+FRAMAC_SYNTAX_ERROR = (
+    "WARNING: Not virtualizing pid namespace by configuration\n"
+    "[kernel] Parsing min_element.c (with preprocessing)\n"
+    "[kernel] min_element.c:13:\x20\n"
+    "  syntax error:\n"
+    '  Location: "min_element.c", lines 13-14, before or at token: if\n'
+    "  11             loop assigns min;\x20\n"
+    "  12             loop variant n - i;\x20\n"
+    "  \n"
+    "  13          */\n"
+    "  14          if (a[i] < a[min]) {\n"
+    "  \n"
+    "  15            min = i;\n"
+    "  16          }\n"
+    "[kernel] Frama-C aborted: invalid user input.\n"
+)
+
+
+def test_framac_syntax_error_is_reported_with_location_and_source():
+    fb = WPVerifier.interpret(FRAMAC_SYNTAX_ERROR, returncode=1).feedback()
+    assert "min_element.c:13:" in fb and "syntax error:" in fb and "before or at token: if" in fb
+    assert "14          if (a[i] < a[min])" in fb
+    assert "virtualizing" not in fb

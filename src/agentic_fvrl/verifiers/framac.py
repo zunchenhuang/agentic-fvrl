@@ -53,7 +53,7 @@ def parse_eva(output: str) -> tuple[int | None, list[Diagnostic]]:
             # property (contract, loop invariant); WP is the judge of those. Only runtime-error
             # assertions are alarms the agent must fix.
             sev = "property" if "got status" in msg else "alarm"
-            diags.append(Diagnostic(sev, msg[:400], Path(m.group("file")).name, int(m.group("line"))))
+            diags.append(Diagnostic(sev, msg[:700], Path(m.group("file")).name, int(m.group("line"))))
     count = None
     if (c := _EVA_COUNT.search(output)) is not None:
         count = int(c.group(1))
@@ -62,7 +62,9 @@ def parse_eva(output: str) -> tuple[int | None, list[Diagnostic]]:
     return count, diags
 
 
-_KERNEL_MSG = re.compile(r"^\[(?:kernel|wp|eva)[\w:.-]*\]\s+(?P<rest>.*(?:Warning|Error|Failure|error).*)$")
+_KERNEL_MSG = re.compile(r"^\[(?:kernel|wp|eva)[\w:.-]*\]\s+(?P<rest>.*)$")
+_PROBLEM = re.compile(r"warning|error|failure", re.I)
+_NOISE = ("Not virtualizing pid namespace",)
 _LOC = re.compile(r"(?:\S*/)?(?P<file>[\w.-]+\.[ch]):(?P<line>\d+)")
 _PATH = re.compile(r"(?:/[\w.+-]+)+/(?P<base>[\w.+-]+)")
 _GENERIC = ("treated as fatal error", "stopping on file", "Add '-kernel-msg-key pp'", "Plug-in", "aborted")
@@ -80,13 +82,20 @@ def kernel_errors(output: str, limit: int = 6) -> list[Diagnostic]:
         m = _KERNEL_MSG.match(line.strip())
         if not m:
             continue
-        rest = m.group("rest")
+        rest = m.group("rest").strip()
+        # Continuation lines are indented (a syntax error quotes the source, with blank lines).
         j = i + 1
-        while j < len(lines) and j <= i + 3 and lines[j].startswith((" ", "\t")) and lines[j].strip():
-            rest += " " + lines[j].strip()
+        while j < len(lines) and j <= i + 10 and (lines[j].startswith((" ", "\t")) or not lines[j].strip()):
+            if lines[j].strip():
+                rest += "\n  " + lines[j].strip()
             j += 1
+        if not _PROBLEM.search(rest):
+            continue
         loc = _LOC.search(rest)
-        msg = _PATH.sub(r"\g<base>", rest)[:400]
+        msg = _PATH.sub(r"\g<base>", rest)
+        if loc:   # the location is printed by the diagnostic itself
+            msg = re.sub(rf"^{re.escape(loc.group('file'))}:{loc.group('line')}:\s*", "", msg)
+        msg = msg[:700]
         d = Diagnostic("error", msg, loc.group("file") if loc else "", int(loc.group("line")) if loc else 0)
         (generic if any(g in rest for g in _GENERIC) else found).append(d)
     return (found or generic)[:limit]
@@ -100,7 +109,7 @@ def _failure_diags(output: str, diags: list[Diagnostic]) -> list[Diagnostic]:
     out = errs + rest
     if not out:
         # Nothing recognisable (crash, container or toolchain message): show the end of the output.
-        tail = [ln.strip() for ln in output.splitlines() if ln.strip()][-8:]
+        tail = [ln.strip() for ln in output.splitlines() if ln.strip() and not any(n in ln for n in _NOISE)][-8:]
         if tail:
             out = [Diagnostic("error", _PATH.sub(r"\g<base>", "\n".join(tail))[:800])]
     return out
