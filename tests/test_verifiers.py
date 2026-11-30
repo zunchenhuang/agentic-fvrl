@@ -163,3 +163,27 @@ def test_wp_uses_portfolio_and_eva_uses_harness(tmp_path):
     eva_cmd = EvaVerifier(ctr="ctr").command(tmp_path, T())
     assert str(tmp_path / harness.HARNESS_FILE) in eva_cmd and "-lib-entry" not in eva_cmd
     assert eva_cmd[eva_cmd.index("-main") + 1] == harness.HARNESS_MAIN
+
+
+# Shape of real Snellius output: linter warnings, and `#print axioms` glued to the last error.
+LEAN_REAL_FAIL = """\
+task.lean:13:4: warning: unused variable `l`
+
+Note: This linter can be disabled with `set_option linter.unusedVariables false`
+task.lean:65:4: error: Alternative `nil` has not been provided
+task.lean:65:4: error: Alternative `cons` has not been provided
+'insertionSort_spec_satisfied' depends on axioms: [sorryAx]
+"""
+
+
+def test_lean_feedback_hides_linter_noise_and_redundant_axiom_check():
+    r = LeanVerifier.interpret(LEAN_REAL_FAIL, ["insertionSort_spec_satisfied"], returncode=1)
+    fb = r.feedback()
+    assert not r.ok and r.summary == "2 error(s)"
+    assert "unused variable" not in fb and "linter" not in fb
+    assert "depends on axioms" not in fb and "axiom check" not in fb
+    assert fb.splitlines()[1].startswith("task.lean:65: error: Alternative `nil`")
+    # a proof that compiles but leans on sorryAx still gets the axiom verdict
+    r2 = LeanVerifier.interpret("x.lean:1:0: info: 'insertionSort_spec_satisfied' depends on axioms: [sorryAx]\n",
+                                ["insertionSort_spec_satisfied"])
+    assert not r2.ok and "axiom check failed" in r2.summary and "axiom check" in r2.feedback()

@@ -31,6 +31,19 @@ def parse_diagnostics(output: str) -> list[Diagnostic]:
     return diags
 
 
+_AXIOM_LINE = re.compile(r"^.*(depends on axioms:|does not depend on any axioms).*$\n?", re.M)
+
+
+def _tidy(d: Diagnostic) -> Diagnostic:
+    """Drop `#print axioms` output glued to the last message, and hide linter warnings
+    (unused variables etc.) from the agent: they are noise that costs context."""
+    msg = _AXIOM_LINE.sub("", d.message).strip()
+    sev = d.severity
+    if sev == "warning" and ("linter" in msg or msg.startswith("unused variable")):
+        sev = "info"
+    return Diagnostic(sev, msg, d.file, d.line)
+
+
 def read_stage_env(path: Path) -> dict[str, str]:
     env: dict[str, str] = {}
     if path.exists():
@@ -78,12 +91,15 @@ class LeanVerifier(Verifier):
     @staticmethod
     def interpret(output: str, theorems: list[str], returncode: int | None = 0, seconds: float = 0.0,
                   timed_out: bool = False) -> CheckResult:
-        diags = parse_diagnostics(output)
+        diags = [_tidy(d) for d in parse_diagnostics(output)]
         errors = [d for d in diags if d.severity == "error"]
         sorry = [d for d in diags if "declaration uses 'sorry'" in d.message]
         axioms = lean_gate.check_axioms(output, theorems)
-        for v in axioms.violations:
-            diags.append(Diagnostic("error", f"axiom check: {v.detail} ({v.location})"))
+        if not errors:
+            # With compile errors Lean fills the gaps with sorryAx, so the axiom check
+            # only repeats them; report it on its own for proofs that compile.
+            for v in axioms.violations:
+                diags.append(Diagnostic("error", f"axiom check: {v.detail} ({v.location})"))
         ok = not timed_out and returncode == 0 and not errors and not sorry and axioms.passed
         if timed_out:
             summary = "timed out"
@@ -93,7 +109,7 @@ class LeanVerifier(Verifier):
             parts = [f"{len(errors)} error(s)"]
             if sorry:
                 parts.append("uses sorry")
-            if not axioms.passed:
+            if not axioms.passed and not errors:
                 parts.append("axiom check failed")
             summary = ", ".join(parts)
         return CheckResult("lean", ok, 1.0 if ok else 0.0, summary, diags, seconds, timed_out,

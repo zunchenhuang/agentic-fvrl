@@ -29,6 +29,7 @@ FAMILY="${FAMILY:?FAMILY not set in the job; submit with: FAMILY=c make agent-ev
 MODEL="${MODEL:-qwen3-8b}"
 RUN_ID="${RUN_ID:-eval-${FAMILY}-${MODEL}-${SLURM_JOB_ID}}"
 LIMIT="${LIMIT:-}"
+TASK_PREFIX="${TASK_PREFIX:-}"       # e.g. verina/verina_basic (LIMIT then applies within it)
 SAMPLES="${SAMPLES:-1}"
 WORKERS="${WORKERS:-16}"
 LEAN_JOBS="${LEAN_JOBS:-6}"          # each Lean process maps Mathlib (~ a few GB RAM)
@@ -36,7 +37,7 @@ FRAMAC_JOBS="${FRAMAC_JOBS:-8}"
 MAX_MODEL_LEN="${MAX_MODEL_LEN:-32768}"
 THINKING="${THINKING:-0}"
 
-echo "[eval] family=${FAMILY} model=${MODEL} limit=${LIMIT:-all} samples=${SAMPLES} workers=${WORKERS} run=${RUN_ID}"
+echo "[eval] family=${FAMILY} model=${MODEL} limit=${LIMIT:-all} prefix=${TASK_PREFIX:-none} samples=${SAMPLES} workers=${WORKERS} run=${RUN_ID}"
 
 model_dir="${PROJ_MODELS}/base/${MODEL}"
 [[ -f "${model_dir}/config.json" ]] || { echo "missing ${model_dir}; run: scripts/stage.sh models ${MODEL}" >&2; exit 1; }
@@ -70,6 +71,7 @@ args=(--run-id "${RUN_ID}" --family "${FAMILY}" --policy vllm
       --samples "${SAMPLES}" --workers "${WORKERS}"
       --lean-jobs "${LEAN_JOBS}" --framac-jobs "${FRAMAC_JOBS}")
 [[ -n "${LIMIT}" ]] && args+=(--limit "${LIMIT}")
+[[ -n "${TASK_PREFIX}" ]] && args+=(--task-prefix "${TASK_PREFIX}")
 [[ "${THINKING}" == "1" ]] && args+=(--thinking)
 
 PYTHONPATH="${PROJ_ROOT}/src" "${py}" -m agentic_fvrl.agent.run "${args[@]}" 2>&1 | tee "${run_dir}/harness.log"

@@ -46,7 +46,7 @@ class Budget:
 
 @dataclass
 class EpisodeResult:
-    termination: str                     # submitted | turn_budget | tool_budget | time_budget | policy_error
+    termination: str   # submitted | turn_budget | tool_budget | time_budget | context_budget | policy_error
     reward: RewardBreakdown
     gate: GateResult
     final_checks: dict[str, CheckResult]

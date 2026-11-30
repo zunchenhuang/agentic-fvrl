@@ -139,14 +139,17 @@ def test_compact_keeps_assistant_turns():
 class _FakeVLLM(BaseHTTPRequestHandler):
     seen: list[dict] = []
     status = 200
+    message = "context length exceeded"
+    fail_times = 10**6
 
     def do_POST(self):  # noqa: N802
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         _FakeVLLM.seen.append(body)
-        if _FakeVLLM.status != 200:
+        if _FakeVLLM.status != 200 and _FakeVLLM.fail_times > 0:
+            _FakeVLLM.fail_times -= 1
             self.send_response(_FakeVLLM.status)
             self.end_headers()
-            self.wfile.write(b'{"error": "context length exceeded"}')
+            self.wfile.write(json.dumps({"error": {"message": _FakeVLLM.message}}).encode())
             return
         reply = {"choices": [{"message": {"content": 'ok <tool_call>{"name": "submit"}'}, "finish_reason": "stop"}],
                  "usage": {"prompt_tokens": 11, "completion_tokens": 7}}
@@ -167,6 +170,7 @@ def vllm_server():
     th = threading.Thread(target=srv.serve_forever, daemon=True)
     th.start()
     _FakeVLLM.seen, _FakeVLLM.status = [], 200
+    _FakeVLLM.message, _FakeVLLM.fail_times = "context length exceeded", 10**6
     yield f"http://127.0.0.1:{srv.server_address[1]}/v1"
     srv.shutdown()
 
@@ -239,3 +243,78 @@ def test_inspect_explains_failed_episodes(project, tmp_path, capsys):
     out = capsys.readouterr().out
     assert "solved: 0" in out and "checks: 1  ok: 0" in out and "most common first line" in out
     assert "termination=submitted" in out and "x [lean]" in out
+
+
+# ------------------------------------------------------------------ context management
+
+class _ListPolicy:
+    """Replays Generation objects (to control finish_reason); raises an error when given one."""
+    name = "list"
+
+    def __init__(self, items):
+        self.items, self.seen = list(items), []
+
+    def generate(self, messages):
+        self.seen.append(messages)
+        item = self.items.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+
+def test_context_overflow_ends_episode_as_context_budget_and_scores_files(lean_task, tmp_path):
+    from agentic_fvrl.agent.policy import ContextOverflow, Generation
+    pol = _ListPolicy([Generation(call("write_region", region="proof", content="  omega"), finish_reason="stop"),
+                       ContextOverflow("context full")])
+    ep = run_episode(lean_task, pol, fake("lean", "omega"), tmp_path)
+    assert ep.result["termination"] == "context_budget"
+    assert ep.result["task_score"] == 1.0          # the files written so far still count
+
+
+def test_cut_off_reply_is_shortened_in_transcript_with_a_hint(lean_task, tmp_path):
+    from agentic_fvrl.agent.loop import CUT_OFF_NOTE, KEEP_CUT_OFF
+    from agentic_fvrl.agent.policy import Generation
+    ramble = "Let me think about this. " * 1000
+    pol = _ListPolicy([Generation(ramble, finish_reason="length"), Generation(call("submit"), finish_reason="stop")])
+    ep = run_episode(lean_task, pol, fake("lean", "omega"), tmp_path)
+    assert len(ep.messages[2]["content"]) < KEEP_CUT_OFF + 100
+    assert ep.messages[3]["content"].endswith(CUT_OFF_NOTE)
+    assert len(pol.seen[1][2]["content"]) < KEEP_CUT_OFF + 100    # what the model saw next
+
+
+def test_compact_shortens_old_long_replies_only():
+    msgs = [{"role": "system", "content": "s"}, {"role": "user", "content": "task"}]
+    for i in range(6):
+        msgs += [{"role": "assistant", "content": f"a{i}" + "x" * 3000},
+                 {"role": "user", "content": f"<tool_response>{i}"}]
+    out = compact(msgs, keep_last_tool_responses=4, keep_last_replies=4)
+    replies = [m["content"] for m in out if m["role"] == "assistant"]
+    assert all(len(r) < 400 for r in replies[:2]) and all(len(r) > 3000 for r in replies[2:])
+
+
+def test_vllm_policy_shrinks_max_tokens_when_prompt_is_long(vllm_server):
+    msg = ("This model's maximum context length is 32768 tokens. However, you requested 4096 output tokens "
+           "and your prompt contains at least 30000 input tokens, for a total of 34096 tokens.")
+    _FakeVLLM.status, _FakeVLLM.message, _FakeVLLM.fail_times = 400, msg, 1
+    gen = VLLMPolicy(vllm_server, "policy", retries=2).generate([{"role": "user", "content": "x"}])
+    assert "submit" in gen.text
+    assert [b["max_tokens"] for b in _FakeVLLM.seen] == [4096, 32768 - 30000 - 64]
+
+
+def test_vllm_policy_context_full_raises_context_overflow(vllm_server):
+    from agentic_fvrl.agent.policy import ContextOverflow
+    msg = ("maximum context length is 32768 tokens. However, you requested 4096 output tokens and your "
+           "prompt contains at least 32700 input tokens")
+    _FakeVLLM.status, _FakeVLLM.message, _FakeVLLM.fail_times = 400, msg, 5
+    with pytest.raises(ContextOverflow):
+        VLLMPolicy(vllm_server, "policy", retries=2).generate([{"role": "user", "content": "x"}])
+
+
+def test_task_prefix_selects_subset(project):
+    argv = ["--run-id", "r4", "--family", "lean", "--policy", "scripted", "--script", "/dev/null",
+            "--fake-verifiers", "--task-prefix", "verina/verina_basic_1", "--limit", "1", "--max-turns", "1"]
+    (project / "s.json").write_text(json.dumps([call("submit")]))
+    argv[argv.index("/dev/null")] = str(project / "s.json")
+    assert run_main(argv) == 0
+    eps = (project / "runs" / "r4" / "episodes.jsonl").read_text().splitlines()
+    assert len(eps) == 1 and json.loads(eps[0])["task"]["task_id"].startswith("verina/verina_basic_1")

@@ -133,6 +133,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--mode", default=None, help="lean: proof | c: annotate (default)")
     ap.add_argument("--tasks", default="", help="comma-separated task ids (default: all)")
     ap.add_argument("--limit", type=int, default=None)
+    ap.add_argument("--task-prefix", default="", help="only task ids starting with this, e.g. verina/verina_basic")
     ap.add_argument("--samples", type=int, default=1, help="episodes per task (for pass@k)")
     ap.add_argument("--policy", choices=["vllm", "scripted"], default="vllm")
     ap.add_argument("--endpoint", default="http://127.0.0.1:8000/v1")
@@ -159,7 +160,10 @@ def main(argv: list[str] | None = None) -> int:
     (out / "config.json").write_text(json.dumps({k: str(v) for k, v in vars(args).items()}, indent=2) + "\n")
 
     tasks: list[Task] = load_tasks(args.family, args.data_raw or root / "data" / "raw", args.mode,
-                                   [t for t in args.tasks.split(",") if t] or None, args.limit)
+                                   [t for t in args.tasks.split(",") if t] or None,
+                                   None if args.task_prefix else args.limit)
+    if args.task_prefix:
+        tasks = [t for t in tasks if t.task_id.startswith(args.task_prefix)][: args.limit]
     kinds = tuple(sorted({k for t in tasks for k in t.checks}))
     raw = build_verifiers(root, kinds, fake=args.fake_verifiers)
     limits = {"lean": args.lean_jobs, "wp": args.framac_jobs, "eva": args.framac_jobs}

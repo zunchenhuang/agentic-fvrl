@@ -56,6 +56,7 @@ class CheckResult:
     def feedback(self, max_items: int = 12) -> str:
         head = f"[{self.kind}] {'OK' if self.ok else 'FAILED'}: {self.summary}"
         shown = [d for d in self.diagnostics if d.severity not in HIDDEN_SEVERITIES]
+        shown.sort(key=lambda d: d.severity != "error")   # errors first, otherwise in order
         items = [d.short() for d in shown][:max_items]
         more = len(shown) - len(items)
         text = "\n".join([head, *items] + ([f"... {more} more"] if more > 0 else []))

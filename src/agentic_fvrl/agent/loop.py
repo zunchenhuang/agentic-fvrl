@@ -14,11 +14,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from agentic_fvrl.agent.env import AgentEnv, Budget
-from agentic_fvrl.agent.policy import Policy, PolicyError
+from agentic_fvrl.agent.policy import ContextOverflow, Policy, PolicyError
 from agentic_fvrl.tasks.base import Task
 from agentic_fvrl.verifiers.base import Verifier
 
 ELIDED = "<tool_response>\n[elided: older tool output]\n</tool_response>"
+SHORTENED = "\n[... older reply shortened ...]"
+CUT_OFF_NOTE = ("\n(Your reply was cut off at the token limit. Reply with one short <tool_call> "
+                "block and keep explanations brief.)")
+KEEP_CUT_OFF = 1500   # characters of a cut-off reply kept in the transcript
 
 
 @dataclass
@@ -38,21 +42,33 @@ class Episode:
         return self.__dict__.copy()
 
 
-def compact(messages: list[dict], keep_last_tool_responses: int) -> list[dict]:
-    """Replace older tool responses with a stub to bound the context length.
+def compact(messages: list[dict], keep_last_tool_responses: int, keep_last_replies: int = 4,
+            long_reply: int = 1500) -> list[dict]:
+    """Bound the context length.
 
-    The system prompt, the task message and every assistant message are kept,
-    so the model never loses track of what it did; only stale verifier output
-    and file dumps are dropped.
+    The system prompt, the task message and every assistant turn stay in place, so
+    the model keeps track of what it did. Older tool responses become a stub, and
+    older replies longer than ``long_reply`` characters (whole proofs, rambling) are
+    shortened to their beginning.
     """
     tool_idx = [i for i, m in enumerate(messages) if m["role"] == "user" and i > 1
                 and m["content"].startswith("<tool_response>")]
     old = set(tool_idx[:-keep_last_tool_responses]) if keep_last_tool_responses > 0 else set(tool_idx)
-    return [{"role": m["role"], "content": ELIDED} if i in old else m for i, m in enumerate(messages)]
+    reply_idx = [i for i, m in enumerate(messages) if m["role"] == "assistant"]
+    old_replies = set(reply_idx[:-keep_last_replies]) if keep_last_replies > 0 else set(reply_idx)
+    out = []
+    for i, m in enumerate(messages):
+        if i in old:
+            out.append({"role": m["role"], "content": ELIDED})
+        elif i in old_replies and len(m["content"]) > long_reply:
+            out.append({"role": m["role"], "content": m["content"][:300] + SHORTENED})
+        else:
+            out.append(m)
+    return out
 
 
 def run_episode(task: Task, policy: Policy, verifiers: dict[str, Verifier], workdir: Path,
-                budget: Budget | None = None, episode_id: str = "", keep_last_tool_responses: int = 6) -> Episode:
+                budget: Budget | None = None, episode_id: str = "", keep_last_tool_responses: int = 4) -> Episode:
     budget = budget or Budget()
     env = AgentEnv(task, verifiers, workdir, budget)
     ep = Episode(episode_id or task.task_id, task.to_dict(), policy.name, budget.__dict__.copy(),
@@ -62,14 +78,23 @@ def run_episode(task: Task, policy: Policy, verifiers: dict[str, Verifier], work
     while not env.done:
         try:
             gen = policy.generate(compact(messages, keep_last_tool_responses))
+        except ContextOverflow as e:
+            ep.turns.append({"error": str(e)[:500]})
+            env.abort("context_budget")
+            break
         except PolicyError as e:
             ep.turns.append({"error": str(e)[:500]})
             env.abort("policy_error")
             break
-        messages.append({"role": "assistant", "content": gen.text})
+        cut_off = gen.finish_reason == "length"
+        # A reply cut off at the token limit is usually rambling without a tool call;
+        # keeping all of it would fill the context window in a few turns.
+        kept = gen.text[:KEEP_CUT_OFF] + SHORTENED if cut_off and len(gen.text) > KEEP_CUT_OFF else gen.text
+        messages.append({"role": "assistant", "content": kept})
         ep.turns.append({"prompt_tokens": gen.prompt_tokens, "completion_tokens": gen.completion_tokens,
                          "finish_reason": gen.finish_reason, "seconds": round(gen.seconds, 3)})
-        messages.append({"role": "user", "content": env.step(gen.text)})
+        response = env.step(gen.text)
+        messages.append({"role": "user", "content": response + (CUT_OFF_NOTE if cut_off and not env.done else "")})
 
     res = env.result
     assert res is not None

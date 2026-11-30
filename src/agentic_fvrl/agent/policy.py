@@ -10,6 +10,7 @@ Stdlib only (urllib), so the agent harness has no client-library dependency.
 from __future__ import annotations
 
 import json
+import re
 import time
 import urllib.error
 import urllib.request
@@ -27,6 +28,13 @@ class Generation:
 
 class PolicyError(RuntimeError):
     """The policy could not produce a reply (server down, context overflow, ...)."""
+
+
+class ContextOverflow(PolicyError):
+    """The transcript no longer fits in the model's context window."""
+
+
+_CTX = re.compile(r"maximum context length is (\d+) tokens.*?prompt contains at least (\d+) input tokens", re.S)
 
 
 class Policy:
@@ -76,7 +84,8 @@ class VLLMPolicy(Policy):
         }
 
     def generate(self, messages: list[dict]) -> Generation:
-        body = json.dumps(self.payload(messages)).encode()
+        payload = self.payload(messages)
+        body = json.dumps(payload).encode()
         url = self.base_url.rstrip("/") + "/chat/completions"
         last = ""
         for attempt in range(self.retries):
@@ -87,8 +96,17 @@ class VLLMPolicy(Policy):
                     data = json.loads(resp.read())
             except urllib.error.HTTPError as e:
                 detail = e.read().decode(errors="replace")[:500]
-                if e.code == 400:   # e.g. context length exceeded: retrying will not help
-                    raise PolicyError(f"HTTP 400 from vLLM: {detail}") from e
+                if e.code == 400:
+                    ctx = _CTX.search(detail)
+                    if ctx:
+                        # Shrink the reply budget to what still fits; give up below 256 tokens.
+                        room = int(ctx.group(1)) - int(ctx.group(2)) - 64
+                        if room >= 256 and room < payload["max_tokens"]:
+                            payload["max_tokens"] = room
+                            body = json.dumps(payload).encode()
+                            continue
+                        raise ContextOverflow(f"context full: {detail[:200]}") from e
+                    raise PolicyError(f"HTTP 400 from vLLM: {detail}") from e   # retrying will not help
                 last = f"HTTP {e.code}: {detail}"
             except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
                 last = f"{type(e).__name__}: {e}"
