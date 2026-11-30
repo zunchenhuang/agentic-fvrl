@@ -236,7 +236,9 @@ stage_framac_pull() {
     return
   fi
   # The pull itself is marked separately, so a later failure does not re-pull ~2 GB.
-  if step_done container-framac-pull "$fp" && [[ -f "${PROJ_CONTAINERS}/framac.sif" ]]; then
+  local fp_pull="image=${FRAMAC_IMAGE}"
+  if { step_done container-framac-pull "$fp_pull" || step_done container-framac-pull "$fp"; } \
+       && [[ -f "${PROJ_CONTAINERS}/framac.sif" ]]; then
     log "containers: framac.sif already pulled"
   else
     log "containers: pulling ${FRAMAC_IMAGE} -> framac.sif"
@@ -248,7 +250,7 @@ stage_framac_pull() {
 EOF
       return 1
     fi
-    mark_done container-framac-pull "$fp"
+    mark_done container-framac-pull "$fp_pull"
   fi
 
   log "containers: cvc5 ${CVC5_VERSION} static binary -> third_party/cvc5"
@@ -293,18 +295,34 @@ EOF
   if [[ -n "${why3_bin}" ]]; then
     log "containers: Why3 prover detection -> cache/why3/why3.conf"
     ctr framac why3 --version || true
+    rm -f "${PROJ_CACHE}/why3/why3.conf"     # re-detect from scratch (e.g. after a cvc5 change)
     ctr framac why3 config detect -C "${PROJ_CACHE}/why3/why3.conf" || true
   else
     log "  no why3 binary in the image; relying on Why3's automatic prover detection at startup"
   fi
-  # What matters is what WP sees, so check through Frama-C itself.
-  if ctr framac frama-c -wp-detect 2>&1 | tee "${PROJ_TMP}/wp-detect.log" | grep -i cvc5; then
-    mark_done container-framac "$fp"
-  else
-    tail -20 "${PROJ_TMP}/wp-detect.log"
-    log "  WARN: WP does not see cvc5 ${CVC5_VERSION} (see above). Send this output."
-    return 1
+  # What matters is whether WP can discharge a goal with cvc5. Prove a small lemma with
+  # Qed simplification off, so the goal must reach the prover.
+  local tdir="${PROJ_TMP}/wp-cvc5-check"
+  rm -rf "${tdir}" && mkdir -p "${tdir}"
+  cat > "${tdir}/check.c" <<'CEOF'
+/*@ requires 0 <= n <= 1000;
+    ensures \result == n * (n + 1);
+*/
+int twice_tri(int n) { return n * n + n; }
+CEOF
+  if ctr framac frama-c "${tdir}/check.c" -wp -wp-no-simpl -wp-prover CVC5 -wp-timeout 20 \
+       -wp-out "${tdir}/session" 2>&1 | tee "${PROJ_TMP}/wp-cvc5-check.log" \
+     | grep -E 'Proved goals|CVC5'; then
+    if grep -qE 'Proved goals:\s*([0-9]+)\s*/\s*\1\b' "${PROJ_TMP}/wp-cvc5-check.log" \
+       && grep -qE '^\s*CVC5' "${PROJ_TMP}/wp-cvc5-check.log"; then
+      log "  WP + cvc5: OK"
+      mark_done container-framac "$fp"
+      return 0
+    fi
   fi
+  tail -20 "${PROJ_TMP}/wp-cvc5-check.log"
+  log "  WARN: WP could not prove the check goal with cvc5 ${CVC5_VERSION} (see above). Send this output."
+  return 1
 }
 
 # Build mode: containers/framac.def (needs root or fakeroot -- not available on Snellius).

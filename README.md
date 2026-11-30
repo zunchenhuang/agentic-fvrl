@@ -90,7 +90,7 @@ Everything this project reads or writes lives under `PROJ_ROOT`.
 
 - **Lean**: Lean v4.24.0, Mathlib `v4.24.0`, lean-smt `a62ff46`, Kimina Lean
   Server `fb2393d`.
-- **C verification**: Frama-C 33.0, Why3 1.8.2, cvc5 1.3.4, Alt-Ergo 2.6.3.
+- **C verification**: Frama-C 33.0, Why3 1.8.2, cvc5 1.2.1, Alt-Ergo 2.6.3.
 - **RL stack**: verl v0.9.1, vLLM 0.24 (verl image).
 - **Models**: Qwen3 0.6B/1.7B/8B, Goedel-Code-Prover-8B (Lean baseline),
   Qwen3-30B-A3B (monitor).
