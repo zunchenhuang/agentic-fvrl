@@ -1,0 +1,8 @@
+{
+  "comment": "Held-out C tasks: whole algorithm families the student never trains on (no SFT data, no RL updates). Near-identical tasks stay on the same side so test results measure transfer, not memorisation.",
+  "test_groups": {
+    "minmax": ["acsl/MinMax/max_element", "acsl/MinMax/max_element2", "acsl/MinMax/min_element", "acsl/MinMax/minmax_element"],
+    "search": ["acsl/Nonmutating/search", "acsl/Nonmutating/search_n", "acsl/Nonmutating/find_end"],
+    "numeric": ["acsl/Numeric/adjacent_difference"]
+  }
+}

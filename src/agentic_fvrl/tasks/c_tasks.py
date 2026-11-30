@@ -178,8 +178,12 @@ def load_acsl_task(c_file: Path, index: dict[str, Path], root: Path, mode: str =
         "Frama-C Eva reports no runtime-error alarms and Frama-C WP proves every goal "
         "(Alt-Ergo and cvc5).\n\n"
         "ACSL notes: put loop annotations in one comment right before the loop, never inside its body:\n"
-        "  /*@ loop invariant 0 <= i <= n;\n      loop assigns i;\n      loop variant n - i; */\n"
+        "  /*@ loop invariant 0 <= i <= n;\n"
+        "      loop invariant \\forall integer k; 0 <= k < i ==> b[k] == a[k];\n"
+        "      loop assigns i, b[0..n-1];\n      loop variant n - i; */\n"
         "  for (size_type i = 0; i < n; ++i) { ... }\n"
+        "Quantifiers need the backslash, a logic type and `==>`: `\\forall integer k; P ==> Q`, "
+        "`\\exists integer k; P && Q` (not `forall int k; P => Q`).\n"
         "Formulas cannot call C functions; use the logic functions and predicates the headers define. "
         "Do not add a contract (requires/ensures) or new #include lines; the contract in the header is the spec."
     )

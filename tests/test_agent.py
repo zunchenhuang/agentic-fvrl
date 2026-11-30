@@ -368,3 +368,19 @@ def test_identical_rewrite_is_flagged(lean_task, tmp_path):
     ep = run_episode(lean_task, ScriptedPolicy([edit, edit, call("submit")]), fake("lean", "omega"), tmp_path)
     assert "identical" not in ep.messages[3]["content"] and "identical" in ep.messages[5]["content"]
     assert "Next: call `check`" in ep.messages[3]["content"]
+
+
+def test_split_filters_tasks_in_runner(project):
+    (project / "configs" / "splits").mkdir(parents=True, exist_ok=True)
+    first = sorted(p.name for p in (project / "data" / "raw" / "verina" / "datasets" / "verina").iterdir()
+                   if p.is_dir())[0]
+    (project / "configs" / "splits" / "lean.json").write_text(
+        json.dumps({"test_groups": {"g": [f"verina/{first}"]}}))
+    (project / "s.json").write_text(json.dumps([call("submit")]))
+    base = ["--family", "lean", "--policy", "scripted", "--script", str(project / "s.json"), "--fake-verifiers"]
+    assert run_main(["--run-id", "rt", "--split", "test", *base]) == 0
+    eps = [json.loads(x) for x in (project / "runs" / "rt" / "episodes.jsonl").read_text().splitlines()]
+    assert {e["task"]["task_id"] for e in eps} == {f"verina/{first}"}
+    assert run_main(["--run-id", "rtr", "--split", "train", *base]) == 0
+    eps = [json.loads(x) for x in (project / "runs" / "rtr" / "episodes.jsonl").read_text().splitlines()]
+    assert f"verina/{first}" not in {e["task"]["task_id"] for e in eps} and eps

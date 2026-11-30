@@ -5,7 +5,7 @@ SHELL := /bin/bash
 
 PY ?= $(if $(wildcard venvs/gateway/bin/python),venvs/gateway/bin/python,python3)
 
-.PHONY: replay inspect calibrate-c cpu-% help probe stage stage-job stage-% agent-dry agent-dry-real agent-eval probe-gpu smoke-gpu smoke-checkers test lint audit-start audit clean-tmp
+.PHONY: sft-data replay inspect calibrate-c cpu-% help probe stage stage-job stage-% agent-dry agent-dry-real agent-eval probe-gpu smoke-gpu smoke-checkers test lint audit-start audit clean-tmp
 
 help:  ## list targets
 	@grep -hE '^[a-zA-Z_%-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "  %-16s %s\n", $$1, $$2}'
@@ -51,12 +51,15 @@ cpu-%:  ## run a make target as a cbuild job (cheap CPU), e.g. make cpu-smoke-ch
 
 agent-eval:  ## submit agent evaluation (vLLM + parallel episodes), e.g. FAMILY=c MODEL=qwen3-8b LIMIT=20 make agent-eval
 	@test -n "$${FAMILY:-}" || { echo "set FAMILY=lean or FAMILY=c"; exit 1; }
-	@echo "submitting: FAMILY=$${FAMILY} MODEL=$${MODEL:-qwen3-8b} LIMIT=$${LIMIT:-all} TASK_PREFIX=$${TASK_PREFIX:-none} PARTITION=$${PARTITION:-gpu_a100} GPUS=$${GPUS:-1} SAMPLES=$${SAMPLES:-1} RUN_ID=$${RUN_ID:-auto}"
+	@echo "submitting: FAMILY=$${FAMILY} MODEL=$${MODEL:-qwen3-8b} LIMIT=$${LIMIT:-all} TASK_PREFIX=$${TASK_PREFIX:-none} SPLIT=$${SPLIT:-all} PARTITION=$${PARTITION:-gpu_a100} GPUS=$${GPUS:-1} SAMPLES=$${SAMPLES:-1} RUN_ID=$${RUN_ID:-auto}"
 	mkdir -p runs/slurm && sbatch --export=ALL $${PARTITION:+--partition=$$PARTITION} $${GPUS:+--gpus=$$GPUS} $${TIME:+--time=$$TIME} \
 	  $$( [ "$${PARTITION:-}" = gpu_h100 ] && echo --cpus-per-task=16 ) slurm/agent_eval.sbatch
 
 replay:  ## re-run verifiers on one episode and show raw output (needs a compute node: use cpu-replay)
 	PYTHONPATH=src $(PY) -m agentic_fvrl.agent.replay $(RUN) $(if $(TASK),--task $(TASK),)
+
+sft-data:  ## build the SFT set from verified episodes, e.g. make sft-data RUNS="runs/teacher-c-30b" OUT=data/sft/c-v1
+	PYTHONPATH=src $(PY) -m agentic_fvrl.train.sft_data --family $${FAMILY:-c} --runs $(RUNS) --out $(OUT)
 
 inspect:  ## why do episodes fail? e.g. make inspect RUN=runs/eval-c-qwen3-8b-123
 	PYTHONPATH=src $(PY) -m agentic_fvrl.agent.inspect $(RUN)

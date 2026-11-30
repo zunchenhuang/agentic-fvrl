@@ -133,6 +133,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--mode", default=None, help="lean: proof | c: annotate (default)")
     ap.add_argument("--tasks", default="", help="comma-separated task ids (default: all)")
     ap.add_argument("--limit", type=int, default=None)
+    ap.add_argument("--split", default="all", choices=["all", "train", "test"],
+                    help="task split from configs/splits/<family>.json")
     ap.add_argument("--task-prefix", default="", help="only task ids starting with this, e.g. verina/verina_basic")
     ap.add_argument("--samples", type=int, default=1, help="episodes per task (for pass@k)")
     ap.add_argument("--policy", choices=["vllm", "scripted"], default="vllm")
@@ -164,6 +166,10 @@ def main(argv: list[str] | None = None) -> int:
                                    None if args.task_prefix else args.limit)
     if args.task_prefix:
         tasks = [t for t in tasks if t.task_id.startswith(args.task_prefix)][: args.limit]
+    if args.split != "all":
+        from agentic_fvrl.train.splits import in_split, load_split
+        test = load_split(root, args.family)["test"]
+        tasks = [t for t in tasks if in_split(t.task_id, args.split, test)]
     kinds = tuple(sorted({k for t in tasks for k in t.checks}))
     raw = build_verifiers(root, kinds, fake=args.fake_verifiers)
     limits = {"lean": args.lean_jobs, "wp": args.framac_jobs, "eva": args.framac_jobs}
