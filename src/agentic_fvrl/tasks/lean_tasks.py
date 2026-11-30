@@ -72,9 +72,14 @@ def load_verina_task(task_dir: Path, mode: str = "proof") -> LeanTask:
     theorems = frozen_theorems(template)
     if not theorems:
         raise ValueError(f"{task_dir.name}: no frozen theorem to prove")
+    fn = theorems[0].removesuffix("_spec_satisfied")
     statement = (
         f"{description.strip()}\n\nThe implementation and the specification are given. "
-        f"Prove the theorem(s) {', '.join(f'`{t}`' for t in theorems)} in Lean 4 (Lean v4.24.0, Mathlib)."
+        f"Prove the theorem(s) {', '.join(f'`{t}`' for t in theorems)} in Lean 4 (Lean v4.24.0, Mathlib).\n\n"
+        f"Lean notes: the theorem's parameters and `h_precond` are already in scope inside the proof; do not "
+        f"`intro` them. A good start is `unfold {fn}_postcond {fn}` or `simp [{fn}_postcond, {fn}]`, then "
+        f"close the goals (`simp`, `omega`, `decide`, `constructor`, `intro` for the goal's own ∀ and →, "
+        f"`cases`/`induction` on lists). Lean 4 syntax: `rw [h]` with brackets, `·` for case bullets."
     )
     # VERINA ships reference proofs inside the editable regions for many tasks. The agent
     # must start from `sorry`; the reference is kept (hidden) for calibration only.

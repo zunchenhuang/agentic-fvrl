@@ -207,3 +207,9 @@ def test_framac_parse_errors_reach_the_agent():
     assert "treated as fatal" not in fb                              # the generic line is dropped
     r = EvaVerifier.interpret("[kernel] User Error: warning annot-error treated as fatal error.\n", returncode=1)
     assert "treated as fatal" in r.feedback()                        # ...unless it is all there is
+
+
+def test_framac_unrecognised_failure_shows_output_tail():
+    out = "[kernel] Parsing /p/work/x/min_element.c (with preprocessing)\nFatal error: exception Not_found\n"
+    fb = WPVerifier.interpret(out, returncode=125).feedback()
+    assert "Fatal error: exception Not_found" in fb and "/p/work" not in fb

@@ -64,6 +64,7 @@ def parse_eva(output: str) -> tuple[int | None, list[Diagnostic]]:
 
 _KERNEL_MSG = re.compile(r"^\[(?:kernel|wp|eva)[\w:.-]*\]\s+(?P<rest>.*(?:Warning|Error|Failure|error).*)$")
 _LOC = re.compile(r"(?:\S*/)?(?P<file>[\w.-]+\.[ch]):(?P<line>\d+)")
+_PATH = re.compile(r"(?:/[\w.+-]+)+/(?P<base>[\w.+-]+)")
 _GENERIC = ("treated as fatal error", "stopping on file", "Add '-kernel-msg-key pp'", "Plug-in", "aborted")
 
 
@@ -85,7 +86,7 @@ def kernel_errors(output: str, limit: int = 6) -> list[Diagnostic]:
             rest += " " + lines[j].strip()
             j += 1
         loc = _LOC.search(rest)
-        msg = _LOC.sub(lambda x: f"{x.group('file')}:{x.group('line')}", rest)[:400]
+        msg = _PATH.sub(r"\g<base>", rest)[:400]
         d = Diagnostic("error", msg, loc.group("file") if loc else "", int(loc.group("line")) if loc else 0)
         (generic if any(g in rest for g in _GENERIC) else found).append(d)
     return (found or generic)[:limit]
@@ -96,7 +97,13 @@ def _failure_diags(output: str, diags: list[Diagnostic]) -> list[Diagnostic]:
     specific = any(not any(g in d.message for g in _GENERIC) for d in errs)
     seen = {d.message for d in errs}
     rest = [d for d in diags if d.message not in seen and not (specific and any(g in d.message for g in _GENERIC))]
-    return errs + rest
+    out = errs + rest
+    if not out:
+        # Nothing recognisable (crash, container or toolchain message): show the end of the output.
+        tail = [ln.strip() for ln in output.splitlines() if ln.strip()][-8:]
+        if tail:
+            out = [Diagnostic("error", _PATH.sub(r"\g<base>", "\n".join(tail))[:800])]
+    return out
 
 
 class _FramaC(Verifier):

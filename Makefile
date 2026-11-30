@@ -5,7 +5,7 @@ SHELL := /bin/bash
 
 PY ?= $(if $(wildcard venvs/gateway/bin/python),venvs/gateway/bin/python,python3)
 
-.PHONY: inspect calibrate-c cpu-% help probe stage stage-job stage-% agent-dry agent-dry-real agent-eval probe-gpu smoke-gpu smoke-checkers test lint audit-start audit clean-tmp
+.PHONY: replay inspect calibrate-c cpu-% help probe stage stage-job stage-% agent-dry agent-dry-real agent-eval probe-gpu smoke-gpu smoke-checkers test lint audit-start audit clean-tmp
 
 help:  ## list targets
 	@grep -hE '^[a-zA-Z_%-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "  %-16s %s\n", $$1, $$2}'
@@ -47,12 +47,15 @@ agent-dry-real:  ## same scripted episodes, real Lean + Frama-C (validates tool 
 	  --policy scripted --script configs/dryrun/c_find.json --keep-work
 
 cpu-%:  ## run a make target as a cbuild job (cheap CPU), e.g. make cpu-smoke-checkers
-	mkdir -p runs/slurm && sbatch slurm/cpu.sbatch $*
+	mkdir -p runs/slurm && sbatch --export=ALL slurm/cpu.sbatch $*
 
 agent-eval:  ## submit agent evaluation (vLLM + parallel episodes), e.g. FAMILY=c MODEL=qwen3-8b LIMIT=20 make agent-eval
 	@test -n "$${FAMILY:-}" || { echo "set FAMILY=lean or FAMILY=c"; exit 1; }
 	@echo "submitting: FAMILY=$${FAMILY} MODEL=$${MODEL:-qwen3-8b} LIMIT=$${LIMIT:-all} TASK_PREFIX=$${TASK_PREFIX:-none} SAMPLES=$${SAMPLES:-1} RUN_ID=$${RUN_ID:-auto}"
 	mkdir -p runs/slurm && sbatch --export=ALL slurm/agent_eval.sbatch
+
+replay:  ## re-run verifiers on one episode and show raw output (needs a compute node: use cpu-replay)
+	PYTHONPATH=src $(PY) -m agentic_fvrl.agent.replay $(RUN) $(if $(TASK),--task $(TASK),)
 
 inspect:  ## why do episodes fail? e.g. make inspect RUN=runs/eval-c-qwen3-8b-123
 	PYTHONPATH=src $(PY) -m agentic_fvrl.agent.inspect $(RUN)

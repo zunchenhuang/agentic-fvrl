@@ -19,7 +19,8 @@ import json
 import re
 from dataclasses import dataclass, field
 
-_THINK = re.compile(r"<think>.*?(?:</think>|$)", re.DOTALL)
+_THINK = re.compile(r"<think>.*?</think>", re.DOTALL)
+_OPEN_THINK = re.compile(r"<think>(?:(?!</think>).)*$", re.DOTALL)
 _CALL = re.compile(r"<tool_call>\s*(.*?)\s*(?:</tool_call>|$)", re.DOTALL)
 # Fallback for models that put the call in a ```json fence without the tags.
 _FENCED = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL)
@@ -52,7 +53,16 @@ class Parsed:
 
 def strip_thinking(text: str) -> tuple[str, str]:
     thinking = "".join(m.group(0) for m in _THINK.finditer(text))
-    return _THINK.sub("", text), thinking
+    visible = _THINK.sub("", text)
+    # An unclosed <think> (the model skipped </think>, or was cut off): drop the thinking
+    # up to the first tool call, but keep the call itself.
+    m = _OPEN_THINK.search(visible)
+    if m:
+        tail = m.group(0)
+        cut = tail.find("<tool_call>")
+        thinking += tail if cut < 0 else tail[:cut]
+        visible = visible[: m.start()] + ("" if cut < 0 else tail[cut:])
+    return visible, thinking
 
 
 def parse_tool_call(text: str) -> Parsed:

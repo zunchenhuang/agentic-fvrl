@@ -164,7 +164,13 @@ def load_acsl_task(c_file: Path, index: dict[str, Path], root: Path, mode: str =
         f"Make the C function `{entry}` provably correct against its ACSL contract"
         f"{f' in `{header.name}`' if header else ''} (from ACSL by Example, group {group}). "
         "The contract is frozen. Add the loop annotations (and fix the code if needed) so that "
-        "Frama-C Eva reports no runtime-error alarms and Frama-C WP proves every goal with cvc5."
+        "Frama-C Eva reports no runtime-error alarms and Frama-C WP proves every goal "
+        "(Alt-Ergo and cvc5).\n\n"
+        "ACSL notes: put loop annotations in one comment right before the loop, never inside its body:\n"
+        "  /*@ loop invariant 0 <= i <= n;\n      loop assigns i;\n      loop variant n - i; */\n"
+        "  for (size_type i = 0; i < n; ++i) { ... }\n"
+        "Formulas cannot call C functions; use the logic functions and predicates the headers define. "
+        "Do not add a contract (requires/ensures) or new #include lines; the contract in the header is the spec."
     )
     # Eva runs on a generated, frozen harness (bounded well-formed inputs); see verifiers/harness.py.
     headers = [n for n in files if n.endswith(".h")]

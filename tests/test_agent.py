@@ -333,3 +333,24 @@ def test_check_warns_when_rules_are_broken(lean_task, tmp_path):
     check_reply = ep.messages[5]["content"]
     assert "OK" in check_reply and "WARNING: your files break the task rules (lean.native)" in check_reply
     assert ep.events[1]["gate_ok"] is False and ep.result["task_score"] == 0.0
+
+
+def test_unclosed_think_keeps_the_tool_call():
+    p = parse_tool_call('<think>\n<tool_call>\n{"name": "check", "arguments": {"verifier": "lean"}}\n</tool_call>')
+    assert p.call is not None and p.call.name == "check"
+    p = parse_tool_call("<think>let me see\n" + '<tool_call>{"name": "submit", "arguments": {}}</tool_call>')
+    assert p.call is not None and p.call.name == "submit" and "let me see" in p.thinking
+    # a tool call mentioned inside closed thinking is still not a call
+    assert parse_tool_call('<think><tool_call>{"name": "submit"}</tool_call></think>done').call is None
+
+
+def test_replay_reruns_verifiers_on_submitted_file(project, tmp_path, capsys, monkeypatch):
+    from agentic_fvrl.agent import replay
+    script = tmp_path / "s.json"
+    script.write_text(json.dumps([call("write_region", region="proof", content="  sorry"), call("submit")]))
+    assert run_main(["--run-id", "r5", "--family", "lean", "--policy", "scripted", "--script", str(script),
+                     "--fake-verifiers", "--limit", "1"]) == 0
+    monkeypatch.setattr(replay, "build_verifiers", lambda root, kinds: fake("lean", "omega"))
+    assert replay.main(["runs/r5"]) == 0
+    out = capsys.readouterr().out
+    assert "episode: verina/verina_basic_1" in out and "gate: lean.sorry" in out and "[lean] ok=False" in out
