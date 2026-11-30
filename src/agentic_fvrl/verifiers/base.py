@@ -23,11 +23,14 @@ from agentic_fvrl.paths import ensure_inside
 from agentic_fvrl.tasks.base import Task
 
 MAX_FEEDBACK_CHARS = 4000
+# Diagnostics kept in logs but not shown to the agent: informational messages, and
+# Eva's opinions on logical properties (WP decides those).
+HIDDEN_SEVERITIES = frozenset({"info", "property"})
 
 
 @dataclass
 class Diagnostic:
-    severity: str          # "error" | "warning" | "alarm" | "unproved" | "info"
+    severity: str          # "error" | "warning" | "alarm" | "unproved" | "property" | "info"
     message: str
     file: str = ""
     line: int = 0
@@ -52,8 +55,9 @@ class CheckResult:
 
     def feedback(self, max_items: int = 12) -> str:
         head = f"[{self.kind}] {'OK' if self.ok else 'FAILED'}: {self.summary}"
-        items = [d.short() for d in self.diagnostics if d.severity != "info"][:max_items]
-        more = len([d for d in self.diagnostics if d.severity != "info"]) - len(items)
+        shown = [d for d in self.diagnostics if d.severity not in HIDDEN_SEVERITIES]
+        items = [d.short() for d in shown][:max_items]
+        more = len(shown) - len(items)
         text = "\n".join([head, *items] + ([f"... {more} more"] if more > 0 else []))
         return text[:MAX_FEEDBACK_CHARS]
 

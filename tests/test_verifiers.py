@@ -144,7 +144,11 @@ def test_eva_real_output_multiline_warnings():
     assert count == 1
     oob = [d for d in diags if "out of bounds" in d.message]
     assert len(oob) == 1 and oob[0].file == "find.c" and oob[0].line == 13 and "valid_read(a + i)" in oob[0].message
-    assert not EvaVerifier.interpret(EVA_REAL).ok
+    r = EvaVerifier.interpret(EVA_REAL)
+    assert not r.ok
+    # property statuses are logged but not shown to the agent; the real alarm is
+    assert {d.severity for d in diags} == {"alarm", "property"}
+    assert "valid_read(a + i)" in r.feedback() and "got status" not in r.feedback()
 
 
 def test_wp_uses_portfolio_and_eva_uses_harness(tmp_path):

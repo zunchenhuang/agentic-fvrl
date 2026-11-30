@@ -49,7 +49,11 @@ def parse_eva(output: str) -> tuple[int | None, list[Diagnostic]]:
                 continue
             seen.add(key)
             msg = " ".join(m.group("msg").split())
-            diags.append(Diagnostic("alarm", msg[:400], Path(m.group("file")).name, int(m.group("line"))))
+            # "... got status unknown/invalid" is Eva's (imprecise) opinion on a *logical*
+            # property (contract, loop invariant); WP is the judge of those. Only runtime-error
+            # assertions are alarms the agent must fix.
+            sev = "property" if "got status" in msg else "alarm"
+            diags.append(Diagnostic(sev, msg[:400], Path(m.group("file")).name, int(m.group("line"))))
     count = None
     if (c := _EVA_COUNT.search(output)) is not None:
         count = int(c.group(1))
