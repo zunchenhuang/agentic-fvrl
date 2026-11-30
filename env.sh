@@ -112,6 +112,13 @@ _proj_prepend_path() {
 }
 _proj_prepend_path "${ELAN_HOME}/bin"
 if [[ -d "${PROJ_THIRD_PARTY}/cvc5/bin" ]]; then _proj_prepend_path "${PROJ_THIRD_PARTY}/cvc5/bin"; fi
+# Inside a container only: tool directories of framac.sif found by `stage.sh containers`.
+if [[ -n "${APPTAINER_CONTAINER:-${SINGULARITY_CONTAINER:-}}" && -f "${PROJ_CACHE}/stage/framac.env" ]]; then
+  _proj_fc_dirs="$(sed -n 's/^FRAMAC_PATH_DIRS=//p' "${PROJ_CACHE}/stage/framac.env")"
+  IFS=: read -r -a _proj_fc_arr <<<"${_proj_fc_dirs}"
+  for _d in "${_proj_fc_arr[@]}"; do [[ -n "${_d}" ]] && _proj_prepend_path "${_d}"; done
+  unset _proj_fc_dirs _proj_fc_arr _d
+fi
 _proj_prepend_path "${UV_TOOL_BIN_DIR}"
 _proj_prepend_path "${PROJ_ROOT}/bin"
 export PATH

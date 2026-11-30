@@ -231,18 +231,24 @@ EOF
 # Pull mode: official Frama-C image + pinned cvc5 static binary + project-local Why3 config.
 stage_framac_pull() {
   local fp="image=${FRAMAC_IMAGE};cvc5=${CVC5_VERSION}"
-  if step_done container-framac "$fp" && [[ -f "${PROJ_CONTAINERS}/framac.sif" && -f "${PROJ_CACHE}/why3/why3.conf" ]]; then
+  if step_done container-framac "$fp" && [[ -f "${PROJ_CONTAINERS}/framac.sif" ]]; then
     log "containers: framac.sif up to date"
     return
   fi
-  log "containers: pulling ${FRAMAC_IMAGE} -> framac.sif"
-  if ! apptainer pull --force "${PROJ_CONTAINERS}/framac.sif" "${FRAMAC_IMAGE}"; then
-    cat >&2 <<EOF
+  # The pull itself is marked separately, so a later failure does not re-pull ~2 GB.
+  if step_done container-framac-pull "$fp" && [[ -f "${PROJ_CONTAINERS}/framac.sif" ]]; then
+    log "containers: framac.sif already pulled"
+  else
+    log "containers: pulling ${FRAMAC_IMAGE} -> framac.sif"
+    if ! apptainer pull --force "${PROJ_CONTAINERS}/framac.sif" "${FRAMAC_IMAGE}"; then
+      cat >&2 <<EOF
 [stage] could not pull ${FRAMAC_IMAGE}. List the available tags on the login node:
           curl -s 'https://hub.docker.com/v2/repositories/framac/frama-c/tags?page_size=50' | grep -o '"name":"[^"]*"'
         set FRAMAC_IMAGE in configs/versions.env to one of them (33.x preferred), then re-run.
 EOF
-    return 1
+      return 1
+    fi
+    mark_done container-framac-pull "$fp"
   fi
 
   log "containers: cvc5 ${CVC5_VERSION} static binary -> third_party/cvc5"
@@ -257,16 +263,46 @@ EOF
   ln -sfn "cvc5-${CVC5_VERSION}" "${PROJ_THIRD_PARTY}/cvc5"
   "${dest}/bin/cvc5" --version | head -1
 
-  log "containers: Why3 prover detection -> cache/why3/why3.conf"
-  mkdir -p "${PROJ_CACHE}/why3"
-  # The image's own solvers plus our cvc5 (on PATH via env.sh inside the container).
-  ctr framac why3 config detect -C "${PROJ_CACHE}/why3/why3.conf"
+  # The official image may not put its tools on PATH (opam/dune install trees).
+  # Find frama-c and why3 inside the image once, record their directories in
+  # cache/stage/framac.env; env.sh prepends them when running inside a container.
+  log "containers: locating frama-c / why3 inside framac.sif"
+  rm -f "${STAGE_DIR}/framac.env"
+  local found
+  # shellcheck disable=SC2016  # expanded inside the container
+  found="$(ctr framac sh -c '
+    for t in frama-c why3; do
+      p=$(command -v "$t" 2>/dev/null)
+      if [ -z "$p" ]; then
+        p=$(find / -xdev \( -path /proc -o -path /sys \) -prune -o -type f -name "$t" -perm -u+x -print 2>/dev/null | head -1)
+      fi
+      echo "$t=$p"
+    done')"
+  echo "${found}"
+  local fc_bin why3_bin dirs=""
+  fc_bin="$(sed -n 's/^frama-c=//p' <<<"${found}")"
+  why3_bin="$(sed -n 's/^why3=//p' <<<"${found}")"
+  [[ -n "${fc_bin}" ]] || { log "  ERROR: no frama-c binary found inside ${FRAMAC_IMAGE}"; return 1; }
+  dirs="$(dirname "${fc_bin}")"
+  [[ -n "${why3_bin}" && "$(dirname "${why3_bin}")" != "${dirs}" ]] && dirs="${dirs}:$(dirname "${why3_bin}")"
+  echo "FRAMAC_PATH_DIRS=${dirs}" > "${STAGE_DIR}/framac.env"
+  log "  inside-container PATH additions: ${dirs}"
+
   ctr framac frama-c -version
-  if ctr framac why3 config list-provers -C "${PROJ_CACHE}/why3/why3.conf" | grep -i cvc5; then
+  mkdir -p "${PROJ_CACHE}/why3"
+  if [[ -n "${why3_bin}" ]]; then
+    log "containers: Why3 prover detection -> cache/why3/why3.conf"
+    ctr framac why3 --version || true
+    ctr framac why3 config detect -C "${PROJ_CACHE}/why3/why3.conf" || true
+  else
+    log "  no why3 binary in the image; relying on Why3's automatic prover detection at startup"
+  fi
+  # What matters is what WP sees, so check through Frama-C itself.
+  if ctr framac frama-c -wp-detect 2>&1 | tee "${PROJ_TMP}/wp-detect.log" | grep -i cvc5; then
     mark_done container-framac "$fp"
   else
-    log "  WARN: Why3 in this image did not register cvc5 ${CVC5_VERSION}; WP cannot use it."
-    log "        Try a newer FRAMAC_IMAGE, or FRAMAC_SOURCE=build on a machine with root."
+    tail -20 "${PROJ_TMP}/wp-detect.log"
+    log "  WARN: WP does not see cvc5 ${CVC5_VERSION} (see above). Send this output."
     return 1
   fi
 }
