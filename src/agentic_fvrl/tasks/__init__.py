@@ -17,7 +17,9 @@ def load_tasks(family: str, data_raw: Path, mode: str | None = None,
     if family == "lean":
         tasks: list[Task] = list(load_verina(data_raw / "verina" / "datasets" / "verina", mode or "proof", ids))
     elif family == "c":
-        tasks = list(load_acsl(data_raw / "acsl-by-example" / "StandardAlgorithms", mode or "annotate", ids))
+        calib = data_raw.parent / "processed" / "calibration_c.json"
+        tasks = list(load_acsl(data_raw / "acsl-by-example" / "StandardAlgorithms", mode or "annotate", ids,
+                               calibration=calib))
     else:
         raise ValueError(f"unknown task family {family!r} (lean | c)")
     return tasks[:limit] if limit else tasks

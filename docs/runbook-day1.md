@@ -101,6 +101,17 @@ make smoke-gpu            # 30 min: vLLM serves qwen3-0.6b offline, 1 request, h
 
 **Day 1 is done when** steps 3 and 4 pass and `LOCK.json` is committed.
 
+## 4b. Calibrate the C tasks (cbuild, once per toolchain change)
+
+```bash
+make cpu-calibrate-c      # WP (Alt-Ergo+cvc5) and Eva (generated harness) on every reference .c
+```
+
+Writes `data/processed/calibration_c.json`. From then on, C tasks whose
+reference solution WP cannot fully prove are dropped, and Eva is used only
+where the reference is alarm-free, so reward 1.0 is reachable on every task.
+The per-task table is in `runs/calibration/c-<ts>/report.md`.
+
 ## 5. Agent loop against the real tools (day 2)
 
 ```bash

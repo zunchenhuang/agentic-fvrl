@@ -12,6 +12,7 @@ import re
 from pathlib import Path
 
 from agentic_fvrl.tasks.base import Task
+from agentic_fvrl.verifiers import harness as eva_harness
 from agentic_fvrl.verifiers.base import CheckResult, Diagnostic, Verifier, materialize, run_proc
 
 _WP_PROVED = re.compile(r"Proved goals:\s*(\d+)\s*/\s*(\d+)")
@@ -75,7 +76,10 @@ class _FramaC(Verifier):
 class WPVerifier(_FramaC):
     kind = "wp"
 
-    def __init__(self, prover: str = "CVC5", goal_timeout: int = 10, **kw):
+    # Portfolio: a goal counts as proved if any prover proves it. cvc5 alone returns
+    # "unknown" on some quantified postconditions that Alt-Ergo proves (ACSL by Example
+    # itself is verified with several provers).
+    def __init__(self, prover: str = "Alt-Ergo,CVC5", goal_timeout: int = 10, **kw):
         super().__init__(**kw)
         self.prover, self.goal_timeout = prover, goal_timeout
 
@@ -108,10 +112,16 @@ class EvaVerifier(_FramaC):
     kind = "eva"
 
     def command(self, d: Path, task: Task) -> list[str]:
+        if task.meta.get("eva_harness"):
+            # Frozen, generated entry point with a bounded well-formed context.
+            return [*self._base(d, task), str(d / eva_harness.HARNESS_FILE), "-eva",
+                    "-main", eva_harness.HARNESS_MAIN, "-eva-precision", "3"]
         return [*self._base(d, task), "-eva", "-main", task.meta["entry"], "-lib-entry",
                 "-eva-precision", "3"]
 
     def check(self, task: Task, files: dict[str, str], workdir: Path) -> CheckResult:
+        if task.meta.get("eva_harness"):
+            files = {**files, eva_harness.HARNESS_FILE: task.meta["eva_harness"]}
         d = materialize(files, workdir)
         proc = self._run(self.command(d, task), d)
         return self.interpret(proc.output, proc.returncode, proc.seconds, proc.timed_out)

@@ -5,7 +5,7 @@ SHELL := /bin/bash
 
 PY ?= $(if $(wildcard venvs/gateway/bin/python),venvs/gateway/bin/python,python3)
 
-.PHONY: cpu-% help probe stage stage-job stage-% agent-dry agent-dry-real agent-eval probe-gpu smoke-gpu smoke-checkers test lint audit-start audit clean-tmp
+.PHONY: calibrate-c cpu-% help probe stage stage-job stage-% agent-dry agent-dry-real agent-eval probe-gpu smoke-gpu smoke-checkers test lint audit-start audit clean-tmp
 
 help:  ## list targets
 	@grep -hE '^[a-zA-Z_%-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "  %-16s %s\n", $$1, $$2}'
@@ -30,6 +30,9 @@ smoke-gpu:  ## submit 30-min gpu_mig job: offline vLLM serve + request + home au
 
 smoke-checkers:  ## run Lean+lean-smt and Frama-C Eva/WP(cvc5) smoke tests (CPU, ~minutes)
 	bash scripts/smoke_checkers.sh
+
+calibrate-c:  ## run WP+Eva on every C reference solution; keep only tasks with reachable reward
+	source env.sh && PYTHONPATH=src $(PY) -m agentic_fvrl.tasks.calibrate --jobs $${JOBS:-12}
 
 agent-dry:  ## agent loop end to end on staged data: scripted policy, fake verifiers (CPU, seconds)
 	source env.sh && PYTHONPATH=src $(PY) -m agentic_fvrl.agent.run --run-id dry-lean --family lean --tasks verina/verina_basic_1 \

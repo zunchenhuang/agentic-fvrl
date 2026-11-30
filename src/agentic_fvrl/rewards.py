@@ -6,7 +6,8 @@ to run. Any gate violation forces the task score to 0.
 
 Lean (proof mode):  1 if Lean accepts the file with standard axioms only.
 C (annotate mode):  0.3 * [Eva: no alarms] + 0.7 * (WP proved / total goals),
-                    so 1.0 only when both tools fully accept.
+                    so 1.0 only when both tools fully accept; tasks without an Eva
+                    check (see tasks/calibrate.py) are scored on WP alone.
 reward = task_score - check_cost * (#checks the agent ran)   (cost 0 for evaluation)
 """
 
@@ -39,7 +40,10 @@ def compute_reward(family: str, gate: GateResult, final: dict[str, CheckResult],
         components = {"lean": final["lean"].score if "lean" in final else 0.0}
         score = components["lean"]
     elif family == "c":
-        components = {k: w * (final[k].score if k in final else 0.0) for k, w in C_WEIGHTS.items()}
+        # Tasks where Eva is not applicable (calibration) are scored on WP alone.
+        kinds = [k for k in C_WEIGHTS if k in final] or list(C_WEIGHTS)
+        total = sum(C_WEIGHTS[k] for k in kinds)
+        components = {k: C_WEIGHTS[k] / total * (final[k].score if k in final else 0.0) for k in kinds}
         score = sum(components.values())
     else:
         raise ValueError(f"unknown family {family!r}")

@@ -57,28 +57,36 @@ else
 fi
 
 # ---------------------------------------------------------------- 2+3. Frama-C
+# Same commands the agent's verifiers use (WP portfolio Alt-Ergo+cvc5; Eva on the
+# generated bounded harness), on the reference implementation of `find`.
 sa="${PROJ_DATA}/raw/acsl-by-example/StandardAlgorithms"
 if [[ -f "${PROJ_CONTAINERS}/framac.sif" && -d "${sa}" ]]; then
-  cpp="-I${sa} -I${sa}/Nonmutating"
-  if ctr framac frama-c -cpp-extra-args="${cpp}" "${sa}/Nonmutating/find.c" \
-       -wp -wp-rte -wp-model Typed -wp-split -wp-prover CVC5 -wp-timeout 10 \
-       -wp-out "${run_dir}/wp-find" -wp-report-json "${run_dir}/wp-find.json" \
-       > "${run_dir}/wp.out" 2>&1; then
-    summary="$(grep -E 'Proved goals' "${run_dir}/wp.out" | tail -1 || true)"
-    if [[ "${summary}" =~ Proved\ goals:\ *([0-9]+)\ */\ *([0-9]+) ]] && [[ "${BASH_REMATCH[1]}" == "${BASH_REMATCH[2]}" ]]; then
-      pass "wp+cvc5: find.c ${summary## }"
-    else
-      bad "wp+cvc5: not all goals proved: ${summary:-no summary} (see wp.out)"
-    fi
+  if PYTHONPATH="${PROJ_ROOT}/src" "${py}" - "${run_dir}" <<'PY' > "${run_dir}/framac-checks.txt" 2>&1
+import sys
+from pathlib import Path
+from agentic_fvrl.paths import project_root
+from agentic_fvrl.tasks import load_tasks
+from agentic_fvrl.verifiers import build_verifiers
+root, out = project_root(), Path(sys.argv[1])
+task = load_tasks("c", root / "data" / "raw", ids=["acsl/Nonmutating/find"])[0]
+files = task.apply_edit(task.files, "impl", task.reference)
+vs = build_verifiers(root, ("eva", "wp"))
+ok = True
+for kind in ("wp", "eva"):
+    r = vs[kind].check(task, files, out / f"{kind}-find")
+    (out / f"{kind}.out").write_text(r.raw_tail)
+    print(f"{kind}: ok={r.ok} {r.summary}")
+    for d in r.diagnostics[:10]:
+        print("   ", d.short())
+    ok &= r.ok
+sys.exit(0 if ok else 1)
+PY
+  then
+    pass "frama-c: WP (Alt-Ergo+cvc5) and Eva (harness) accept the reference find.c"
+    sed 's/^/      /' "${run_dir}/framac-checks.txt"
   else
-    bad "wp+cvc5: frama-c failed (see wp.out)"; tail -20 "${run_dir}/wp.out"
-  fi
-  if ctr framac frama-c -cpp-extra-args="${cpp}" "${sa}/Nonmutating/find.c" \
-       -eva -main find -lib-entry \
-       > "${run_dir}/eva.out" 2>&1; then
-    pass "eva: find.c analysed ($(grep -ciE 'alarm' "${run_dir}/eva.out" || true) alarm lines; details in eva.out)"
-  else
-    bad "eva: frama-c failed (see eva.out)"; tail -20 "${run_dir}/eva.out"
+    bad "frama-c: reference find.c not fully accepted (see framac-checks.txt, wp.out, eva.out)"
+    cat "${run_dir}/framac-checks.txt"
   fi
 else
   bad "frama-c: framac.sif or ACSL by Example missing (stage.sh containers / data)"

@@ -13,6 +13,7 @@ task's own file-scope annotations unchanged).
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,6 +21,7 @@ from pathlib import Path
 from agentic_fvrl.gates import acsl as acsl_gate
 from agentic_fvrl.gates.report import GateResult
 from agentic_fvrl.tasks.base import EditError, Task
+from agentic_fvrl.verifiers import harness as eva_harness
 
 _QUOTE_INCLUDE = re.compile(r'(?m)^\s*#\s*include\s*"([^"]+)"')
 _FUNC_DEF = re.compile(r"\b([A-Za-z_]\w*)\s*\([^;{}]*\)\s*\{")
@@ -131,12 +133,18 @@ def load_acsl_task(c_file: Path, index: dict[str, Path], root: Path, mode: str =
         "The contract is frozen. Add the loop annotations (and fix the code if needed) so that "
         "Frama-C Eva reports no runtime-error alarms and Frama-C WP proves every goal with cvc5."
     )
+    # Eva runs on a generated, frozen harness (bounded well-formed inputs); see verifiers/harness.py.
+    headers = [n for n in files if n.endswith(".h")]
+    decl_header = next((h for h in [f"{c_file.stem}.h", *headers]
+                        if h in files and eva_harness.find_prototype([files[h]], entry)), None)
+    harness = eva_harness.generate(decl_header, [files[decl_header]], entry) if decl_header else None
+    checks = ("eva", "wp") if harness else ("wp",)
     return CTask(
         task_id=f"acsl/{group}/{c_file.stem}", family="c", mode=mode,
         files=files, main_file=c_file.name, regions=dict(C_MODES[mode]),
-        checks=("eva", "wp"), statement=statement,
+        checks=checks, statement=statement,
         meta={"entry": entry, "group": group, "annotations_removed": removed,
-              "source": str(c_file.relative_to(root))},
+              "source": str(c_file.relative_to(root)), "eva_harness": harness},
         reference=reference, frozen_globals=tuple(acsl_gate.global_annotations(reference)),
     )
 
@@ -149,18 +157,40 @@ def corpus_index(standard_algorithms: Path) -> dict[str, Path]:
     return index
 
 
+def apply_calibration(task: CTask, calib: dict) -> CTask | None:
+    """Keep a task only if its reference solution is fully accepted by WP; keep Eva only
+    if the reference is alarm-free under the harness. Unreachable rewards make bad RL tasks."""
+    entry = calib.get(task.task_id)
+    if entry is None or not entry.get("wp", {}).get("ok"):
+        return None
+    if "eva" in task.checks and not entry.get("eva", {}).get("ok"):
+        task.checks = tuple(k for k in task.checks if k != "eva")
+    task.meta["calibrated"] = True
+    return task
+
+
 def load_acsl(standard_algorithms: Path, mode: str = "annotate", ids: list[str] | None = None,
-              min_annotations: int = 1) -> list[CTask]:
-    """Load tasks; skip files without in-body annotations (nothing to synthesise)."""
+              min_annotations: int = 1, calibration: Path | None = None) -> list[CTask]:
+    """Load tasks; skip files without in-body annotations (nothing to synthesise).
+
+    With a calibration file (``python -m agentic_fvrl.tasks.calibrate``), keep only tasks
+    whose reference solution the verifiers fully accept.
+    """
     index = corpus_index(standard_algorithms)
+    calib = json.loads(calibration.read_text()) if calibration and calibration.exists() else None
     tasks = []
     for c_file in sorted(standard_algorithms.rglob("*.c")):
         tid = f"acsl/{c_file.parent.name}/{c_file.stem}"
         if ids and tid not in ids:
             continue
         task = load_acsl_task(c_file, index, standard_algorithms, mode)
-        if task.meta["annotations_removed"] >= min_annotations:
-            tasks.append(task)
+        if task.meta["annotations_removed"] < min_annotations:
+            continue
+        if calib is not None:
+            task = apply_calibration(task, calib)
+            if task is None:
+                continue
+        tasks.append(task)
     return tasks
 
 
