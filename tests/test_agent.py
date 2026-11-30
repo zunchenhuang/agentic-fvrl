@@ -354,3 +354,17 @@ def test_replay_reruns_verifiers_on_submitted_file(project, tmp_path, capsys, mo
     assert replay.main(["runs/r5"]) == 0
     out = capsys.readouterr().out
     assert "episode: verina/verina_basic_1" in out and "gate: lean.sorry" in out and "[lean] ok=False" in out
+
+
+def test_missing_closing_brace_is_repaired_but_nothing_else():
+    p = parse_tool_call('<tool_call>\n{"name": "write_region", "arguments": {"region": "proof", "content": "simp"}\n'
+                        '</tool_call>')
+    assert p.call is not None and p.call.arguments == {"region": "proof", "content": "simp"}
+    assert parse_tool_call('<tool_call>{"name": "check", "arguments": {"verifier": </tool_call>').call is None
+
+
+def test_identical_rewrite_is_flagged(lean_task, tmp_path):
+    edit = call("write_region", region="proof", content="  omega")
+    ep = run_episode(lean_task, ScriptedPolicy([edit, edit, call("submit")]), fake("lean", "omega"), tmp_path)
+    assert "identical" not in ep.messages[3]["content"] and "identical" in ep.messages[5]["content"]
+    assert "Next: call `check`" in ep.messages[3]["content"]

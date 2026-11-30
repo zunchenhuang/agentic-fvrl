@@ -52,7 +52,7 @@ cpu-%:  ## run a make target as a cbuild job (cheap CPU), e.g. make cpu-smoke-ch
 agent-eval:  ## submit agent evaluation (vLLM + parallel episodes), e.g. FAMILY=c MODEL=qwen3-8b LIMIT=20 make agent-eval
 	@test -n "$${FAMILY:-}" || { echo "set FAMILY=lean or FAMILY=c"; exit 1; }
 	@echo "submitting: FAMILY=$${FAMILY} MODEL=$${MODEL:-qwen3-8b} LIMIT=$${LIMIT:-all} TASK_PREFIX=$${TASK_PREFIX:-none} PARTITION=$${PARTITION:-gpu_a100} GPUS=$${GPUS:-1} SAMPLES=$${SAMPLES:-1} RUN_ID=$${RUN_ID:-auto}"
-	mkdir -p runs/slurm && sbatch --export=ALL $${PARTITION:+--partition=$$PARTITION} $${GPUS:+--gpus=$$GPUS} \
+	mkdir -p runs/slurm && sbatch --export=ALL $${PARTITION:+--partition=$$PARTITION} $${GPUS:+--gpus=$$GPUS} $${TIME:+--time=$$TIME} \
 	  $$( [ "$${PARTITION:-}" = gpu_h100 ] && echo --cpus-per-task=16 ) slurm/agent_eval.sbatch
 
 replay:  ## re-run verifiers on one episode and show raw output (needs a compute node: use cpu-replay)

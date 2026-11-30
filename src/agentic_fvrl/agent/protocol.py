@@ -76,7 +76,7 @@ def parse_tool_call(text: str) -> Parsed:
     # Tolerate ```json fences inside the block.
     raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw)
     try:
-        obj = json.loads(raw)
+        obj = _loads_lenient(raw)
     except json.JSONDecodeError as e:
         return Parsed(None, f"tool call is not valid JSON: {e.msg} at char {e.pos}", len(blocks) - 1, thinking)
     if not isinstance(obj, dict) or not isinstance(obj.get("name"), str):
@@ -90,6 +90,20 @@ def parse_tool_call(text: str) -> Parsed:
     if not isinstance(args, dict):
         return Parsed(None, '"arguments" must be a JSON object', len(blocks) - 1, thinking)
     return Parsed(ToolCall(obj["name"], args), "", len(blocks) - 1, thinking)
+
+
+def _loads_lenient(raw: str):
+    """json.loads, plus the one repair models need most: missing closing braces at the end
+    (`{"name": ..., "arguments": {...}` with one `}` short). Nothing else is guessed."""
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError as first:
+        for extra in ("}", "}}"):
+            try:
+                return json.loads(raw.rstrip() + extra)
+            except json.JSONDecodeError:
+                pass
+        raise first
 
 
 def render_system_prompt(tools: list[ToolSpec], rules: str) -> str:

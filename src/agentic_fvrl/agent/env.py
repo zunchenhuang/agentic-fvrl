@@ -176,6 +176,7 @@ class AgentEnv:
         except EditError as e:
             self.counters["rejected_edits"] += 1
             return ToolOutcome(f"Edit rejected: {e}", ok=False, record={"region": region, "rejected": True})
+        unchanged = new_files == self.files
         self.files = new_files
         self.counters["edits"] += 1
         gate = self.task.gate(self.files)
@@ -183,6 +184,9 @@ class AgentEnv:
         msg = f"Region '{region}' updated ({len(content.splitlines())} lines)."
         if notes:
             msg += "\nNote: " + "; ".join(notes) + "."
+        if unchanged:
+            msg += "\nNote: this is identical to what the region already held; nothing changed."
+        msg += "\nNext: call `check` to see what the verifier says about this version."
         if not gate.passed:
             listed = "\n".join(f"  - {v.rule}: {v.detail} [{v.location}]" for v in gate.violations[:8])
             msg += f"\nGate warnings (these would score 0 if submitted):\n{listed}"

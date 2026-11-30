@@ -46,6 +46,15 @@ def first_line(s: str) -> str:
 def report(eps: list[dict], n_show: int, chars: int) -> str:
     out = [f"episodes: {len(eps)}  solved: {sum(e['result'].get('solved', False) for e in eps)}"]
     out.append("terminations: " + json.dumps(Counter(e["result"].get("termination") for e in eps)))
+    by_task: dict[str, list[dict]] = {}
+    for e in eps:
+        by_task.setdefault(e["task"]["task_id"], []).append(e)
+    solved_tasks = sorted(t for t, es in by_task.items() if any(x["result"].get("solved") for x in es))
+    scores = [e["result"].get("task_score", 0.0) or 0.0 for e in eps]
+    out.append(f"tasks solved at least once: {len(solved_tasks)}/{len(by_task)}  "
+               f"mean task score: {sum(scores) / len(scores):.3f}")
+    if solved_tasks:
+        out.append("  " + ", ".join(t.split("/")[-1] for t in solved_tasks))
 
     errs = Counter(t["error"][:200] for e in eps for t in e["turns"] if "error" in t)
     if errs:
