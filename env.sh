@@ -112,6 +112,14 @@ _proj_prepend_path() {
 }
 _proj_prepend_path "${ELAN_HOME}/bin"
 if [[ -d "${PROJ_THIRD_PARTY}/cvc5/bin" ]]; then _proj_prepend_path "${PROJ_THIRD_PARTY}/cvc5/bin"; fi
+# Inside a container only: verl is not installed in the verl vLLM image (the image
+# ships its dependencies; verl itself is meant to be added). Use the pinned source.
+if [[ -n "${APPTAINER_CONTAINER:-${SINGULARITY_CONTAINER:-}}" && -d "${PROJ_THIRD_PARTY}/verl/verl" ]]; then
+  case ":${PYTHONPATH:-}:" in
+    *":${PROJ_THIRD_PARTY}/verl:"*) ;;
+    *) export PYTHONPATH="${PROJ_THIRD_PARTY}/verl${PYTHONPATH:+:${PYTHONPATH}}" ;;
+  esac
+fi
 # Inside a container only: tool directories of framac.sif found by `stage.sh containers`.
 if [[ -n "${APPTAINER_CONTAINER:-${SINGULARITY_CONTAINER:-}}" && -f "${PROJ_CACHE}/stage/framac.env" ]]; then
   _proj_fc_dirs="$(sed -n 's/^FRAMAC_PATH_DIRS=//p' "${PROJ_CACHE}/stage/framac.env")"
