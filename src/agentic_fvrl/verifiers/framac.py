@@ -117,15 +117,18 @@ class EvaVerifier(_FramaC):
 
     def command(self, d: Path, task: Task) -> list[str]:
         if task.meta.get("eva_harness"):
-            # Frozen, generated entry point with a bounded well-formed context.
-            return [*self._base(d, task), str(d / eva_harness.HARNESS_FILE), "-eva",
+            # Frozen, generated entry point with a bounded well-formed context, plus the
+            # bodies of corpus helpers the function calls (hidden from the agent).
+            helpers = [str(d / n) for n in sorted(task.meta.get("eva_helpers") or {}) if n.endswith(".c")]
+            return [*self._base(d, task), *helpers, str(d / eva_harness.HARNESS_FILE), "-eva",
                     "-main", eva_harness.HARNESS_MAIN, "-eva-precision", "3"]
         return [*self._base(d, task), "-eva", "-main", task.meta["entry"], "-lib-entry",
                 "-eva-precision", "3"]
 
     def check(self, task: Task, files: dict[str, str], workdir: Path) -> CheckResult:
         if task.meta.get("eva_harness"):
-            files = {**files, eva_harness.HARNESS_FILE: task.meta["eva_harness"]}
+            files = {**(task.meta.get("eva_helpers") or {}), **files,
+                     eva_harness.HARNESS_FILE: task.meta["eva_harness"]}
         d = materialize(files, workdir)
         proc = self._run(self.command(d, task), d)
         return self.interpret(proc.output, proc.returncode, proc.seconds, proc.timed_out)

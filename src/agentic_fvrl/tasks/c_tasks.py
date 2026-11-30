@@ -64,6 +64,38 @@ def defined_functions(src: str) -> list[str]:
     return names
 
 
+_CALL = re.compile(r"\b([A-Za-z_]\w*)\s*\(")
+_NOT_CALLS = {"if", "for", "while", "switch", "return", "sizeof", "do", "else"}
+
+
+def helper_sources(c_file: Path, c_index: dict[str, Path], h_index: dict[str, Path]) -> dict[str, str]:
+    """Bodies of corpus functions called (transitively) by `c_file` but defined elsewhere.
+
+    Eva analyses code, not contracts: without the body of a helper such as `swap`, it
+    must use the helper's `assigns` clause, and ACSL by Example's clauses have no
+    `\\from` part, which Eva rejects as unsound. These sources (and their headers) are
+    added to Eva's hidden files only; WP stays modular and uses the contracts.
+    """
+    out: dict[str, str] = {}
+    todo = [c_file]
+    seen = {c_file.name}
+    while todo:
+        cur = todo.pop()
+        src = cur.read_text(errors="replace").replace("\r\n", "\n")
+        code = acsl_gate.lex(src).code
+        defined = set(defined_functions(src))
+        for name in sorted(set(_CALL.findall(code)) - defined - _NOT_CALLS):
+            helper = c_index.get(name)
+            if helper is None or helper.name in seen:
+                continue
+            seen.add(helper.name)
+            out[helper.name] = helper.read_text(errors="replace").replace("\r\n", "\n")
+            for hname, hpath in include_closure(helper, h_index).items():
+                out.setdefault(hname, hpath.read_text(errors="replace").replace("\r\n", "\n"))
+            todo.append(helper)
+    return out
+
+
 def include_closure(c_file: Path, index: dict[str, Path]) -> dict[str, Path]:
     """All headers/ACSL files reachable from `c_file` by quoted includes (by basename)."""
     found: dict[str, Path] = {}
@@ -113,7 +145,8 @@ class CTask(Task):
         return self.meta["entry"]
 
 
-def load_acsl_task(c_file: Path, index: dict[str, Path], root: Path, mode: str = "annotate") -> CTask:
+def load_acsl_task(c_file: Path, index: dict[str, Path], root: Path, mode: str = "annotate",
+                   c_index: dict[str, Path] | None = None) -> CTask:
     if mode not in C_MODES:
         raise ValueError(f"unsupported C mode {mode!r}; supported: {sorted(C_MODES)}")
     reference = c_file.read_text(errors="replace").replace("\r\n", "\n")
@@ -138,15 +171,22 @@ def load_acsl_task(c_file: Path, index: dict[str, Path], root: Path, mode: str =
     decl_header = next((h for h in [f"{c_file.stem}.h", *headers]
                         if h in files and eva_harness.find_prototype([files[h]], entry)), None)
     harness = eva_harness.generate(decl_header, [files[decl_header]], entry) if decl_header else None
+    helpers = {k: v for k, v in helper_sources(c_file, c_index or {}, index).items() if k not in files}
     checks = ("eva", "wp") if harness else ("wp",)
     return CTask(
         task_id=f"acsl/{group}/{c_file.stem}", family="c", mode=mode,
         files=files, main_file=c_file.name, regions=dict(C_MODES[mode]),
         checks=checks, statement=statement,
         meta={"entry": entry, "group": group, "annotations_removed": removed,
-              "source": str(c_file.relative_to(root)), "eva_harness": harness},
+              "source": str(c_file.relative_to(root)), "eva_harness": harness,
+              "eva_helpers": helpers},
         reference=reference, frozen_globals=tuple(acsl_gate.global_annotations(reference)),
     )
+
+
+def corpus_c_index(standard_algorithms: Path) -> dict[str, Path]:
+    """Function name -> the corpus .c file that defines it (by file stem)."""
+    return {p.stem: p for p in sorted(standard_algorithms.rglob("*.c"))}
 
 
 def corpus_index(standard_algorithms: Path) -> dict[str, Path]:
@@ -177,13 +217,14 @@ def load_acsl(standard_algorithms: Path, mode: str = "annotate", ids: list[str] 
     whose reference solution the verifiers fully accept.
     """
     index = corpus_index(standard_algorithms)
+    c_index = corpus_c_index(standard_algorithms)
     calib = json.loads(calibration.read_text()) if calibration and calibration.exists() else None
     tasks = []
     for c_file in sorted(standard_algorithms.rglob("*.c")):
         tid = f"acsl/{c_file.parent.name}/{c_file.stem}"
         if ids and tid not in ids:
             continue
-        task = load_acsl_task(c_file, index, standard_algorithms, mode)
+        task = load_acsl_task(c_file, index, standard_algorithms, mode, c_index)
         if task.meta["annotations_removed"] < min_annotations:
             continue
         if calib is not None:

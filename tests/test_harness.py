@@ -55,3 +55,30 @@ def test_reward_renormalizes_without_eva():
     final = {"wp": CheckResult("wp", True, 1.0, "")}
     r = compute_reward("c", GateResult("g"), final, 0)
     assert r.task_score == 1.0 and r.solved
+
+
+def test_eva_gets_helper_bodies_hidden_from_agent(tmp_path):
+    from agentic_fvrl.tasks.c_tasks import load_acsl
+    from agentic_fvrl.verifiers.framac import EvaVerifier
+
+    sa = tmp_path / "StandardAlgorithms"
+    (sa / "Mutating").mkdir(parents=True)
+    (sa / "typedefs.h").write_text("typedef int value_type;\ntypedef unsigned int size_type;\n")
+    (sa / "Mutating" / "swap.h").write_text(
+        '#include "typedefs.h"\n/*@ requires \\\\valid(p) && \\\\valid(q); assigns *p, *q; */\n'
+        "void swap(value_type* p, value_type* q);\n")
+    (sa / "Mutating" / "swap.c").write_text(
+        '#include "swap.h"\nvoid swap(value_type* p, value_type* q)\n{\n  value_type t = *p; *p = *q; *q = t;\n}\n')
+    (sa / "Mutating" / "reverse.h").write_text(
+        '#include "swap.h"\n/*@ requires \\\\valid(a + (0..n-1)); assigns a[0..n-1]; */\n'
+        "void reverse(value_type* a, size_type n);\n")
+    (sa / "Mutating" / "reverse.c").write_text(
+        '#include "reverse.h"\nvoid reverse(value_type* a, size_type n)\n{\n  const size_type half = n / 2u;\n'
+        "  /*@ loop invariant 0 <= i <= half; loop assigns i, a[0..n-1]; loop variant half - i; */\n"
+        "  for (size_type i = 0u; i < half; ++i) {\n    swap(&a[i], &a[n - 1u - i]);\n  }\n}\n")
+    tasks = {t.task_id: t for t in load_acsl(sa)}
+    t = tasks["acsl/Mutating/reverse"]
+    assert t.meta["eva_helpers"] == {"swap.c": (sa / "Mutating" / "swap.c").read_text()}
+    assert "swap.c" not in t.files                         # the agent never sees helper bodies
+    cmd = EvaVerifier(ctr="ctr").command(tmp_path, t)
+    assert str(tmp_path / "swap.c") in cmd and cmd.index(str(tmp_path / "swap.c")) < cmd.index("-eva")
