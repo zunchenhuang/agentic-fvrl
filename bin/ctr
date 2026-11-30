@@ -28,7 +28,11 @@ sif="${PROJ_CONTAINERS}/${image}.sif"
 [[ -f "${sif}" ]] || { echo "ERROR: ${sif} not found; run scripts/stage.sh containers" >&2; exit 1; }
 command -v apptainer >/dev/null || { echo "ERROR: apptainer not on PATH" >&2; exit 1; }
 
-flags=(--containall --home "${PROJ_FAKE_HOME}" --bind "${PROJ_ROOT}")
+# Unix sockets (vLLM/ZMQ, Ray, ...) are limited to ~107 characters, which long project
+# paths exceed. The job's scratch dir inside the project is therefore also mounted at a
+# short path in the container's private /tmp; files still land in PROJ_ROOT/tmp/jobs/.
+ctr_tmp="/tmp/afv"
+flags=(--containall --home "${PROJ_FAKE_HOME}" --bind "${PROJ_ROOT}" --bind "${PROJ_JOB_TMP}:${ctr_tmp}")
 if command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1; then
   flags+=(--nv)
 fi
@@ -44,7 +48,7 @@ flags+=(--pwd "${workdir}")
 fwd=(PROJ_ONLINE SLURM_JOB_ID SLURM_JOB_NODELIST SLURM_NODEID SLURM_PROCID
      SLURM_LOCALID SLURM_NTASKS SLURM_CPUS_PER_TASK SLURM_GPUS_ON_NODE
      CUDA_VISIBLE_DEVICES MASTER_ADDR MASTER_PORT)
-envs=()
+envs=(--env "PROJ_CTR_TMP=${ctr_tmp}")
 for v in "${fwd[@]}"; do
   if [[ -n "${!v:-}" ]]; then envs+=(--env "${v}=${!v}"); fi
 done

@@ -50,7 +50,13 @@ mkdir -p "${PROJ_CACHE}" "${PROJ_TMP}/jobs" "${PROJ_JOB_TMP}" \
 
 # --- Temp files ---------------------------------------------------------------
 export TMPDIR="${PROJ_JOB_TMP}"
+# Inside a container started by bin/ctr, the same directory is mounted at a short
+# path (Unix-socket paths must stay under ~107 characters; vLLM and Ray use them).
+if [[ -n "${PROJ_CTR_TMP:-}" && -d "${PROJ_CTR_TMP}" ]]; then
+  export TMPDIR="${PROJ_CTR_TMP}"
+fi
 export TMP="${TMPDIR}" TEMP="${TMPDIR}"
+export VLLM_RPC_BASE_PATH="${TMPDIR}"
 
 # --- Python / uv / pip ----------------------------------------------------------
 export UV_CACHE_DIR="${PROJ_CACHE}/uv"
@@ -88,6 +94,7 @@ export WANDB_CACHE_DIR="${PROJ_CACHE}/wandb"
 export WANDB_CONFIG_DIR="${PROJ_CACHE}/wandb-config"
 export WANDB_DATA_DIR="${PROJ_CACHE}/wandb-data"
 export RAY_TMPDIR="${PROJ_TMP}/ray"
+[[ -n "${PROJ_CTR_TMP:-}" && -d "${PROJ_CTR_TMP}" ]] && export RAY_TMPDIR="${PROJ_CTR_TMP}/ray"
 export RAY_USAGE_STATS_ENABLED=0
 
 # --- Lean -------------------------------------------------------------------------
