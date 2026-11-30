@@ -37,8 +37,9 @@ FRAMAC_JOBS="${FRAMAC_JOBS:-8}"
 MAX_MODEL_LEN="${MAX_MODEL_LEN:-32768}"
 THINKING="${THINKING:-0}"
 MAX_TOKENS="${MAX_TOKENS:-4096}"     # per reply; raise (e.g. 8192) with THINKING=1
+TP="${SLURM_GPUS:-1}"                # vLLM tensor parallelism = GPUs given to the job
 
-echo "[eval] family=${FAMILY} model=${MODEL} limit=${LIMIT:-all} prefix=${TASK_PREFIX:-none} samples=${SAMPLES} thinking=${THINKING} max_tokens=${MAX_TOKENS} workers=${WORKERS} run=${RUN_ID}"
+echo "[eval] family=${FAMILY} model=${MODEL} limit=${LIMIT:-all} prefix=${TASK_PREFIX:-none} samples=${SAMPLES} thinking=${THINKING} max_tokens=${MAX_TOKENS} workers=${WORKERS} gpus=${TP} run=${RUN_ID}"
 
 model_dir="${PROJ_MODELS}/base/${MODEL}"
 [[ -f "${model_dir}/config.json" ]] || { echo "missing ${model_dir}; run: scripts/stage.sh models ${MODEL}" >&2; exit 1; }
@@ -53,7 +54,7 @@ port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); p
 ctr rl vllm serve "${model_dir}" --served-model-name policy \
     --host 127.0.0.1 --port "${port}" \
     --max-model-len "${MAX_MODEL_LEN}" --gpu-memory-utilization 0.90 \
-    --enable-prefix-caching --max-num-seqs 64 \
+    --enable-prefix-caching --max-num-seqs 64 --tensor-parallel-size "${TP}" \
     > "${run_dir}/vllm.log" 2>&1 &
 server_pid=$!
 cleanup() { kill "${server_pid}" 2>/dev/null || true; wait "${server_pid}" 2>/dev/null || true; }

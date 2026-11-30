@@ -128,6 +128,17 @@ class CTask(Task):
         new[self.main_file] = content if content.endswith("\n") else content + "\n"
         return new
 
+    def normalize(self, region: str, content: str) -> tuple[str, list[str]]:
+        content, notes = super().normalize(region, content)
+        # The file's #include lines are fixed (the gate allows no others); if the agent
+        # wrote only the function, put them back instead of failing on unknown types.
+        original = [ln for ln in self.files[self.main_file].splitlines() if ln.strip().startswith("#include")]
+        missing = [ln for ln in original if ln.strip() not in {x.strip() for x in content.splitlines()}]
+        if missing and not any(x.strip().startswith("#include") for x in content.splitlines()):
+            content = "\n".join(missing) + "\n\n" + content.lstrip("\n")
+            notes.append("restored the file's #include lines: " + ", ".join(x.strip() for x in missing))
+        return content, notes
+
     def gate(self, files: dict[str, str]) -> GateResult:
         res = acsl_gate.check_frozen_files(
             {k: v.encode() for k, v in self.files.items()},

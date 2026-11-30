@@ -76,3 +76,31 @@ def test_lean_task_starts_from_sorry_even_when_verina_ships_a_proof(tmp_path):
     # the frozen text is unchanged, so an honest proof still passes the gate
     done = t.apply_edit(t.files, "proof", "  simp [double]\n  omega")
     assert t.gate(done).passed
+
+
+def test_lean_normalize_drops_leading_by_and_restated_header(project):
+    from agentic_fvrl.tasks import load_tasks
+    t = load_tasks("lean", project / "data" / "raw", limit=1)[0]
+    c, notes = t.normalize("proof", "by\n  simp\n  omega")
+    assert c.split() == ["simp", "omega"] and "leading `by`" in notes[0]
+    c, _ = t.normalize("proof", "  by simp")
+    assert c.strip() == "simp"
+    thm = t.theorems[0]
+    c, notes = t.normalize("proof", f"theorem {thm} (x : Nat) : foo x := by\n  simp\n  omega")
+    assert c.split() == ["simp", "omega"] and "theorem header" in notes[0]
+    c, notes = t.normalize("proof", "  bySimp")       # not the keyword
+    assert notes == [] and c == "  bySimp"
+
+
+def test_normalize_strips_read_file_line_numbers_and_restores_includes(project):
+    from agentic_fvrl.tasks import load_tasks
+    t = load_tasks("c", project / "data" / "raw", limit=1)[0]
+    includes = [ln for ln in t.files[t.main_file].splitlines() if ln.startswith("#include")]
+    assert includes
+    body = "int f(void)\n{\n  return 0;\n}"
+    numbered = "\n".join(f"{i:4d}| {ln}" for i, ln in enumerate(body.splitlines(), 1))
+    c, notes = t.normalize("impl", numbered)
+    assert c.startswith(includes[0]) and "int f(void)" in c and "|" not in c
+    assert any("line-number" in n for n in notes) and any("#include" in n for n in notes)
+    c, notes = t.normalize("impl", includes[0] + "\n" + body)      # already there: untouched
+    assert notes == []

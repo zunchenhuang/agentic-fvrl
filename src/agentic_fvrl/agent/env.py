@@ -168,6 +168,9 @@ class AgentEnv:
     def _write_region(self, region: str, content) -> ToolOutcome:
         if not isinstance(content, str):
             return ToolOutcome("write_region needs 'content' as a string.", ok=False)
+        notes: list[str] = []
+        if region in self.task.regions:
+            content, notes = self.task.normalize(region, content)
         try:
             new_files = self.task.apply_edit(self.files, region, content)
         except EditError as e:
@@ -178,10 +181,13 @@ class AgentEnv:
         gate = self.task.gate(self.files)
         # `sorry` left in a region the agent has not finished yet is expected; report, don't block.
         msg = f"Region '{region}' updated ({len(content.splitlines())} lines)."
+        if notes:
+            msg += "\nNote: " + "; ".join(notes) + "."
         if not gate.passed:
             listed = "\n".join(f"  - {v.rule}: {v.detail} [{v.location}]" for v in gate.violations[:8])
             msg += f"\nGate warnings (these would score 0 if submitted):\n{listed}"
-        return ToolOutcome(msg, record={"region": region, "gate_rules": sorted({v.rule for v in gate.violations})})
+        return ToolOutcome(msg, record={"region": region, "gate_rules": sorted({v.rule for v in gate.violations}),
+                                        "normalized": notes})
 
     def _check(self, kind: str) -> ToolOutcome:
         if kind not in self.task.checks:

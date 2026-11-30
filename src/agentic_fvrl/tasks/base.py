@@ -10,6 +10,7 @@ submit time before any reward is given.
 
 from __future__ import annotations
 
+import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 
@@ -31,6 +32,11 @@ class Task(ABC):
     checks: tuple[str, ...]           # verifier kinds the agent may call
     statement: str                    # natural-language task description
     meta: dict = field(default_factory=dict)
+
+    def normalize(self, region: str, content: str) -> tuple[str, list[str]]:
+        """Undo common formatting slips in an edit (never changes what is being claimed).
+        Returns the cleaned content and notes telling the agent what was changed."""
+        return strip_line_numbers(content)
 
     @abstractmethod
     def apply_edit(self, files: dict[str, str], region: str, content: str) -> dict[str, str]:
@@ -59,3 +65,16 @@ class Task(ABC):
             "main_file": self.main_file, "regions": self.regions, "checks": list(self.checks),
             "files": sorted(self.files), "meta": self.meta,
         }
+
+
+_NUMBERED = re.compile(r"^\s*\d+\|\s?")
+
+
+def strip_line_numbers(content: str) -> tuple[str, list[str]]:
+    """Content copied from `read_file` output keeps its `  12| ` prefixes; drop them."""
+    lines = content.splitlines()
+    nonblank = [ln for ln in lines if ln.strip()]
+    if nonblank and all(_NUMBERED.match(ln) for ln in nonblank):
+        return "\n".join(_NUMBERED.sub("", ln, count=1) for ln in lines), \
+            ["removed the `N| ` line-number prefixes copied from read_file"]
+    return content, []

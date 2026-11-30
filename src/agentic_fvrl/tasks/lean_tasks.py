@@ -55,6 +55,27 @@ class LeanTask(Task):
         new[self.main_file] = lean_gate.fill(files[self.main_file], {region: content})
         return new
 
+    def normalize(self, region: str, content: str) -> tuple[str, list[str]]:
+        content, notes = super().normalize(region, content)
+        if region != "proof":
+            return content, notes
+        lines = content.splitlines()
+        # A restated theorem header: keep only what follows its `:= by`.
+        head = "\n".join(lines[:6])
+        m = re.match(r"\s*(?:theorem|lemma)\s+(\S+)[\s\S]*?:=\s*by[ \t]*\n?", head)
+        if m and m.group(1) in self.theorems:
+            content = content[m.end():]
+            notes.append("removed the restated theorem header; the region is only the tactic block")
+            lines = content.splitlines()
+        # The region already follows `:= by`; a leading `by` is a syntax error.
+        first = next((i for i, ln in enumerate(lines) if ln.strip()), None)
+        if first is not None and re.match(r"^\s*by\b", lines[first]):
+            rest = re.sub(r"^\s*by\b\s*", "", lines[first])
+            lines = lines[:first] + ([("  " + rest)] if rest else []) + lines[first + 1:]
+            content = "\n".join(lines)
+            notes.append("removed a leading `by`: the region already follows `:= by`")
+        return content, notes
+
     def gate(self, files: dict[str, str]) -> GateResult:
         return lean_gate.check_submission(self.template, files[self.main_file], self.mode)
 
@@ -76,7 +97,8 @@ def load_verina_task(task_dir: Path, mode: str = "proof") -> LeanTask:
     statement = (
         f"{description.strip()}\n\nThe implementation and the specification are given. "
         f"Prove the theorem(s) {', '.join(f'`{t}`' for t in theorems)} in Lean 4 (Lean v4.24.0, Mathlib).\n\n"
-        f"Lean notes: the theorem's parameters and `h_precond` are already in scope inside the proof; do not "
+        f"Lean notes: the `proof` region sits right after `:= by`, so write tactics only (no `by`, no theorem "
+        f"header). The theorem's parameters and `h_precond` are already in scope; do not "
         f"`intro` them. A good start is `unfold {fn}_postcond {fn}` or `simp [{fn}_postcond, {fn}]`, then "
         f"close the goals (`simp`, `omega`, `decide`, `constructor`, `intro` for the goal's own ∀ and →, "
         f"`cases`/`induction` on lists). Lean 4 syntax: `rw [h]` with brackets, `·` for case bullets."
