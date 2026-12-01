@@ -38,7 +38,8 @@ def style(ax, title, ylabel):
 
 
 def main(src, dst):
-    rows = [json.loads(x) for x in open(src) if x.strip()]
+    with open(src) as f:
+        rows = [json.loads(x) for x in f if x.strip()]
     tr = [r for r in rows if r["kind"] == "train"]
     ev = [r for r in rows if r["kind"] == "eval"]
     st = [r["step"] for r in tr]
