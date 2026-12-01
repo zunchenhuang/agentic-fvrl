@@ -211,7 +211,7 @@ step_pydeps() {
   local missing=()
   for spec in ${PYDEPS}; do
     local mod="${spec%%[<>=!]*}"
-    if "${PROJ_ROOT}/bin/ctr" "${PROJ_CONTAINERS}/rl.sif" python -c "import ${mod}" 2>/dev/null; then
+    if "${PROJ_ROOT}/bin/ctr" rl python -c "import ${mod}" 2>/dev/null; then
       log "pydeps: ${mod} already in rl.sif"
     else
       missing+=("${spec}")
@@ -219,7 +219,7 @@ step_pydeps() {
   done
   if (( ${#missing[@]} )); then
     log "pydeps: installing ${missing[*]} into third_party/pydeps (no dependencies pulled: the image has them)"
-    PROJ_ONLINE=1 "${PROJ_ROOT}/bin/ctr" "${PROJ_CONTAINERS}/rl.sif" \
+    PROJ_ONLINE=1 "${PROJ_ROOT}/bin/ctr" rl \
       python -m pip install --no-deps --target "${PROJ_THIRD_PARTY}/pydeps" "${missing[@]}"
   fi
   mark_done pydeps "$fp"
