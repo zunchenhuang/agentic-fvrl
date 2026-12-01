@@ -68,7 +68,14 @@ def compact(messages: list[dict], keep_last_tool_responses: int, keep_last_repli
 
 
 def run_episode(task: Task, policy: Policy, verifiers: dict[str, Verifier], workdir: Path,
-                budget: Budget | None = None, episode_id: str = "", keep_last_tool_responses: int = 4) -> Episode:
+                budget: Budget | None = None, episode_id: str = "", keep_last_tool_responses: int = 4,
+                exact_transcript: bool = False) -> Episode:
+    """Play one episode.
+
+    exact_transcript=True (RL rollouts): no compaction and no shortening of cut-off
+    replies, so ``Episode.messages`` is exactly the context the model generated from at
+    every turn; a trainer can then score each reply against the true prompt.
+    """
     budget = budget or Budget()
     env = AgentEnv(task, verifiers, workdir, budget)
     ep = Episode(episode_id or task.task_id, task.to_dict(), policy.name, budget.__dict__.copy(),
@@ -77,7 +84,7 @@ def run_episode(task: Task, policy: Policy, verifiers: dict[str, Verifier], work
                 {"role": "user", "content": env.reset()}]
     while not env.done:
         try:
-            gen = policy.generate(compact(messages, keep_last_tool_responses))
+            gen = policy.generate(messages if exact_transcript else compact(messages, keep_last_tool_responses))
         except ContextOverflow as e:
             ep.turns.append({"error": str(e)[:500]})
             env.abort("context_budget")
@@ -89,7 +96,8 @@ def run_episode(task: Task, policy: Policy, verifiers: dict[str, Verifier], work
         cut_off = gen.finish_reason == "length"
         # A reply cut off at the token limit is usually rambling without a tool call;
         # keeping all of it would fill the context window in a few turns.
-        kept = gen.text[:KEEP_CUT_OFF] + SHORTENED if cut_off and len(gen.text) > KEEP_CUT_OFF else gen.text
+        shorten = cut_off and not exact_transcript and len(gen.text) > KEEP_CUT_OFF
+        kept = gen.text[:KEEP_CUT_OFF] + SHORTENED if shorten else gen.text
         messages.append({"role": "assistant", "content": kept})
         ep.turns.append({"prompt_tokens": gen.prompt_tokens, "completion_tokens": gen.completion_tokens,
                          "finish_reason": gen.finish_reason, "seconds": round(gen.seconds, 3)})
