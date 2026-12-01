@@ -55,6 +55,18 @@ def report(eps: list[dict], n_show: int, chars: int) -> str:
                f"mean task score: {sum(scores) / len(scores):.3f}")
     if solved_tasks:
         out.append("  " + ", ".join(t.split("/")[-1] for t in solved_tasks))
+    family = eps[0]["task"].get("family", "")
+    split_file = Path.cwd() / "configs" / "splits" / f"{family}.json"
+    if split_file.exists():
+        test = {t for g in json.loads(split_file.read_text()).get("test_groups", {}).values() for t in g}
+        for name, keep in (("train", lambda t: t not in test), ("test", lambda t: t in test)):
+            es = [e for e in eps if keep(e["task"]["task_id"])]
+            if es:
+                ts = {e["task"]["task_id"] for e in es}
+                st = {e["task"]["task_id"] for e in es if e["result"].get("solved")}
+                sc = sum(e["result"].get("task_score", 0.0) or 0.0 for e in es) / len(es)
+                out.append(f"  {name} split: episodes solved {sum(e['result'].get('solved', False) for e in es)}"
+                           f"/{len(es)}, tasks solved {len(st)}/{len(ts)}, mean score {sc:.3f}")
 
     errs = Counter(t["error"][:200] for e in eps for t in e["turns"] if "error" in t)
     if errs:

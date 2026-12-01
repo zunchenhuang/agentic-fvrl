@@ -5,7 +5,7 @@ SHELL := /bin/bash
 
 PY ?= $(if $(wildcard venvs/gateway/bin/python),venvs/gateway/bin/python,python3)
 
-.PHONY: sft-data replay inspect calibrate-c cpu-% help probe stage stage-job stage-% agent-dry agent-dry-real agent-eval probe-gpu smoke-gpu smoke-checkers test lint audit-start audit clean-tmp
+.PHONY: sft sft-data replay inspect calibrate-c cpu-% help probe stage stage-job stage-% agent-dry agent-dry-real agent-eval probe-gpu smoke-gpu smoke-checkers test lint audit-start audit clean-tmp
 
 help:  ## list targets
 	@grep -hE '^[a-zA-Z_%-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "  %-16s %s\n", $$1, $$2}'
@@ -57,6 +57,10 @@ agent-eval:  ## submit agent evaluation (vLLM + parallel episodes), e.g. FAMILY=
 
 replay:  ## re-run verifiers on one episode and show raw output (needs a compute node: use cpu-replay)
 	PYTHONPATH=src $(PY) -m agentic_fvrl.agent.replay $(RUN) $(if $(TASK),--task $(TASK),)
+
+sft:  ## LoRA SFT on one H100, e.g. make sft DATA=data/sft/c-v2 OUT=sft-c-v2
+	@test -n "$${DATA:-}" -a -n "$${OUT:-}" || { echo "set DATA=data/sft/<set> OUT=<name>"; exit 1; }
+	mkdir -p runs/slurm && sbatch --export=ALL slurm/sft.sbatch
 
 sft-data:  ## build the SFT set from verified episodes, e.g. make sft-data RUNS="runs/teacher-c-30b" OUT=data/sft/c-v1
 	PYTHONPATH=src $(PY) -m agentic_fvrl.train.sft_data --family $${FAMILY:-c} --runs $(RUNS) --out $(OUT)

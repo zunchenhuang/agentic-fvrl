@@ -67,3 +67,44 @@ def test_sft_cli_writes_files(project):
     out = project / "data" / "sft" / "test"
     assert len((out / "train.jsonl").read_text().splitlines()) == 2
     assert json.loads((out / "manifest.json").read_text())["train_examples"] == 2
+
+
+def test_val_holds_one_example_from_tasks_with_three_or_more(project):
+    _write_split(project, [])
+    eps = [_ep("acsl/T/a", i, final=f"a{i}") for i in range(3)] + [_ep("acsl/T/b", 0)]
+    run = _write_run(project, "t4", eps)
+    train, val, man = build([run], "c", project, per_task=4, val_frac=0.1, seed=0)
+    assert len(val) == 1 and val[0]["task_id"] == "acsl/T/a" and len(train) == 3
+    assert man["tasks"] == {"acsl/T/a": 3, "acsl/T/b": 1}
+
+
+# --------------------------------------------------------------------- SFT loss mask
+
+CHATML = (
+    "<|im_start|>system\nsys<|im_end|>\n"
+    "<|im_start|>user\ntask<|im_end|>\n"
+    "<|im_start|>assistant\n<tool_call>A</tool_call><|im_end|>\n"
+    "<|im_start|>user\n<tool_response>\nok\n</tool_response><|im_end|>\n"
+    "<|im_start|>assistant\n<think>\n\n</think>\n\n<tool_call>B</tool_call><|im_end|>\n"
+)
+
+
+def test_assistant_spans_cover_replies_only():
+    from agentic_fvrl.train.sft import assistant_spans
+    got = [CHATML[a:b] for a, b in assistant_spans(CHATML)]
+    assert got == ["<tool_call>A</tool_call><|im_end|>", "<tool_call>B</tool_call><|im_end|>"]
+
+
+def test_label_mask_from_token_offsets():
+    from agentic_fvrl.train.sft import assistant_spans, label_mask
+    # crude "tokenizer": split on '<' boundaries, keep offsets
+    offs, i = [], 0
+    while i < len(CHATML):
+        j = CHATML.find("<", i + 1)
+        j = len(CHATML) if j < 0 else j
+        offs.append((i, j))
+        i = j
+    mask = label_mask(offs, assistant_spans(CHATML))
+    targets = "".join(CHATML[a:b] for (a, b), m in zip(offs, mask, strict=True) if m)
+    assert targets == "<tool_call>A</tool_call><|im_end|>\n<tool_call>B</tool_call><|im_end|>\n"
+    assert "task" not in targets and "tool_response" not in targets and "think" not in targets

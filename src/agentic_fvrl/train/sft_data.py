@@ -77,18 +77,24 @@ def build(runs: list[Path], family: str, root: Path, per_task: int, val_frac: fl
 
     rng = random.Random(seed)
     train, val = [], []
+    used: dict[str, int] = {}
     for tid in sorted(kept):
         exs = sorted(kept[tid], key=lambda e: e["turns"])   # prefer shorter, cleaner solutions
         if len(exs) > per_task:
             rejected["over_per_task_cap"] += len(exs) - per_task
             exs = exs[:per_task]
-        for ex in exs:
-            (val if rng.random() < val_frac and len(exs) > 1 else train).append(ex)
+        used[tid] = len(exs)
+        # Validation: one transcript from each task that has >= 3, so the val loss tracks
+        # overfitting on familiar tasks without taking a task's only example(s).
+        if val_frac > 0 and len(exs) >= 3:
+            val.append(exs.pop(rng.randrange(len(exs))))
+        train.extend(exs)
     rng.shuffle(train)
     manifest = {
         "family": family, "runs": [r.name for r in runs], "per_task": per_task,
         "train_examples": len(train), "val_examples": len(val),
-        "tasks": {t: len(v) for t, v in sorted(kept.items())},
+        "tasks": dict(sorted(used.items())),
+        "solutions_found": {t: len(v) for t, v in sorted(kept.items())},
         "test_tasks_excluded": sorted(test), "rejected": dict(rejected),
     }
     return train, val, manifest
@@ -100,7 +106,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--family", default="c")
     ap.add_argument("--out", required=True)
     ap.add_argument("--per-task", type=int, default=4, help="max transcripts per task (balance)")
-    ap.add_argument("--val-frac", type=float, default=0.1)
+    ap.add_argument("--val-frac", type=float, default=0.1, help="0 disables the validation split")
     ap.add_argument("--seed", type=int, default=0)
     args = ap.parse_args(argv)
 

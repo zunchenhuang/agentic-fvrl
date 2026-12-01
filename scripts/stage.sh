@@ -202,6 +202,29 @@ step_verl() {
   mark_done verl "$fp"
 }
 
+# Python packages the rl.sif image lacks (e.g. peft for LoRA SFT), installed with the
+# container's own pip into third_party/pydeps; env.sh puts that on PYTHONPATH in containers.
+step_pydeps() {
+  local fp="pydeps=${PYDEPS}"
+  if step_done pydeps "$fp"; then log "pydeps: up to date"; return; fi
+  [[ -f "${PROJ_CONTAINERS}/rl.sif" ]] || die "rl.sif missing: run the containers step first"
+  local missing=()
+  for spec in ${PYDEPS}; do
+    local mod="${spec%%[<>=!]*}"
+    if "${PROJ_ROOT}/bin/ctr" "${PROJ_CONTAINERS}/rl.sif" python -c "import ${mod}" 2>/dev/null; then
+      log "pydeps: ${mod} already in rl.sif"
+    else
+      missing+=("${spec}")
+    fi
+  done
+  if (( ${#missing[@]} )); then
+    log "pydeps: installing ${missing[*]} into third_party/pydeps (no dependencies pulled: the image has them)"
+    PROJ_ONLINE=1 "${PROJ_ROOT}/bin/ctr" "${PROJ_CONTAINERS}/rl.sif" \
+      python -m pip install --no-deps --target "${PROJ_THIRD_PARTY}/pydeps" "${missing[@]}"
+  fi
+  mark_done pydeps "$fp"
+}
+
 step_containers() {
   need apptainer
   mkdir -p "${PROJ_CONTAINERS}"
@@ -385,7 +408,7 @@ main() {
   local log_file
   log_file="${LOG_DIR}/${step:-help}-$(date +%Y%m%d-%H%M%S).log"
   case "${step}" in
-    check|uv|python|data|lean|kimina|verl|containers|models|lock)
+    check|uv|python|data|lean|kimina|verl|containers|pydeps|models|lock)
       "step_${step}" "$@" 2>&1 | tee -a "${log_file}" ;;
     all)
       # Containers last but one: a framac.sif that needs an off-cluster build

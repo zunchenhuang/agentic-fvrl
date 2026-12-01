@@ -27,7 +27,7 @@ proj_fake_home
 # default of SBATCH_EXPORT=NONE), stop instead of evaluating the wrong family.
 FAMILY="${FAMILY:?FAMILY not set in the job; submit with: FAMILY=c make agent-eval}"
 MODEL="${MODEL:-qwen3-8b}"
-RUN_ID="${RUN_ID:-eval-${FAMILY}-${MODEL}-${SLURM_JOB_ID}}"
+RUN_ID="${RUN_ID:-eval-${FAMILY}-${MODEL//\//-}-${SLURM_JOB_ID}}"
 LIMIT="${LIMIT:-}"
 TASK_PREFIX="${TASK_PREFIX:-}"       # e.g. verina/verina_basic (LIMIT then applies within it)
 SAMPLES="${SAMPLES:-1}"
@@ -42,7 +42,8 @@ MAX_TURNS="${MAX_TURNS:-24}"; MAX_TOOL_CALLS="${MAX_TOOL_CALLS:-20}"; MAX_CHECKS
 
 echo "[eval] family=${FAMILY} model=${MODEL} limit=${LIMIT:-all} prefix=${TASK_PREFIX:-none} split=${SPLIT:-all} samples=${SAMPLES} thinking=${THINKING} max_tokens=${MAX_TOKENS} workers=${WORKERS} gpus=${TP} budget=${MAX_TURNS}/${MAX_TOOL_CALLS}/${MAX_CHECKS} run=${RUN_ID}"
 
-model_dir="${PROJ_MODELS}/base/${MODEL}"
+# MODEL is an alias under models/base, or a path under models/ (e.g. sft/sft-c-v2/merged)
+if [[ "${MODEL}" == */* ]]; then model_dir="${PROJ_MODELS}/${MODEL}"; else model_dir="${PROJ_MODELS}/base/${MODEL}"; fi
 [[ -f "${model_dir}/config.json" ]] || { echo "missing ${model_dir}; run: scripts/stage.sh models ${MODEL}" >&2; exit 1; }
 py="${PROJ_VENVS}/gateway/bin/python"
 [[ -x "${py}" ]] || { echo "missing gateway venv; run: scripts/stage.sh python" >&2; exit 1; }
