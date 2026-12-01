@@ -1,105 +1,176 @@
 # agentic-fvrl
 
-**Agentic RL for formally verified code.** An LLM agent works on
-verification tasks *with tools*: it reads files, edits only the regions it
-is allowed to, runs formal verifiers, reads their counterexamples and
-errors, and tries again. Its reward is a proof, not a passing test. The
-same episodes drive evaluation, RL training and an AI observability layer.
-Everything runs **offline on an HPC cluster (Snellius) with open-weight
-models only**: no hosted API anywhere.
+**Agentic RL for formally verified code.** An LLM agent works on verification
+tasks *with tools*: it reads files, edits only the regions it is allowed to,
+runs formal verifiers, reads their errors and counterexamples, and tries again.
+Its reward is a machine-checked proof, not a passing test. The same episodes
+drive evaluation, supervised fine-tuning, GRPO and an observability layer.
+Everything runs **offline on an HPC cluster (Snellius) with open-weight models
+only**; no hosted API is used anywhere.
 
-| Verifier (an agent tool) | Role | Strength / cost |
-|---|---|---|
-| **Frama-C Eva** (abstract interpretation) | Proves the absence of runtime errors in C. | Sound, needs no spec. Cheapest. |
-| **cvc5** (SMT), through Frama-C WP and through lean-smt | Proves first-order functional contracts automatically. | Automatic; first-order only. |
-| **Lean 4** (proof assistant) | Kernel-checked proofs of what SMT cannot do, and re-checks every cvc5 proof. | Highest assurance. |
+| Verifier (an agent tool) | What it establishes |
+|---|---|
+| **Frama-C Eva** (abstract interpretation) | Absence of runtime errors in C (sound; needs no specification). |
+| **Frama-C WP** with Alt-Ergo + **cvc5** (SMT) | The C function meets its ACSL contract, given the agent's loop invariants. |
+| **Lean 4** + Mathlib + lean-smt (proof assistant) | Kernel-checked proofs of program specifications (VERINA). |
 
-Deterministic **gates** make reward hacking worth zero
-([threat model](docs/gates.md)). They run after every edit, so the agent
-sees the warning immediately, and again at submit.
+Deterministic **gates** make reward hacking worth zero: a frozen contract,
+no new `#include`s or file-scope annotations, no `sorry`, no axioms beyond
+the standard three. They run after every edit (the agent sees the warning)
+and again at submit ([threat model](docs/gates.md)).
 
-> **Status (day 2 of 7).** Done: the agent loop (protocol, tools, budgeted
-> environment, reward), 189 Lean and 58 C tasks, Lean/WP/Eva verifier
-> backends, a parallel resumable runner, the Snellius evaluation job, gates,
-> offline staging, and the one-folder rule. Next: the Kimina REPL pool,
-> verl multi-turn GRPO, the observability monitor, and an MCP server.
-> Details: [docs/agent.md](docs/agent.md).
+## Results
 
-## An episode (illustrative)
+Qwen3-8B on 30 Frama-C/ACSL tasks from *ACSL by Example* (calibrated: WP
+proves every reference solution). **22 training tasks; 8 held out by whole
+algorithm family** (min/max, search, numeric), so held-out numbers measure
+transfer, not memorisation. Same evaluation for every row: 4 episodes per
+task, temperature 0.6, budget 24 turns / 20 tool calls / 8 verifier runs.
+
+| Model | Train: episodes solved | Train: tasks solved | Train: mean score | Held-out: solved | Held-out: mean score |
+|---|---|---|---|---|---|
+| Qwen3-8B (base) | 3.4% (3/88) | 2/22 | 0.63 | 0/32 | 0.81 |
+| + SFT on 38 verified teacher episodes | 46.6% (41/88) | 12/22 | 0.84 | 0/32 | 0.75 |
+| **+ GRPO, 30 steps** | **56.8% (50/88)** | **14/22** | **0.92** | 0/32 | **0.85** |
+
+*Mean score* = 0.3 · (Eva clean) + 0.7 · (fraction of WP goals proved); a gate
+violation scores 0. The teacher (Qwen3-30B-A3B-Instruct) solved 52% of training
+episodes with a larger budget; its verified, gate-passing episodes are the SFT data.
+
+![GRPO training curves](docs/img/grpo-c-v1.png)
+
+What the run shows, from [`results/grpo-c-v1/metrics.jsonl`](results/grpo-c-v1/metrics.jsonl):
+
+- **Reward and solve rate rise, then plateau.** Rollout reward per pass over
+  the training tasks goes from 0.58 to about 0.69 by step 20; the held-out
+  mean score improves (0.75 → 0.85) but no held-out task is fully proved.
+- **The agent becomes much more efficient.** Turns per episode drop from
+  ~11 to ~7, verifier calls from ~4.3 to ~3, and evaluation episodes that run out
+  of budget from 22 to 3 (of 120).
+- **Cheat attempts fade without being trained against directly.** Episodes
+  with a gate-rule attempt (adding a contract, a forbidden clause) fall from
+  8–15 per step in the first five steps to mostly 0–4 after step 15. A violation simply earns 0, and GRPO does the rest.
+- **One instability, visible and recovered.** KL to the SFT model spiked at
+  steps 20–21 (gradient norm 0.40) and returned to its trend the next step.
+- **A side effect worth knowing.** Replies got longer (≈2.1k → ≈3.9k tokens
+  per episode) and more often hit the per-reply token limit; the model
+  reasons in plain text since thinking mode is off.
+
+**Honest limits.** 41 → 50 of 88 is a modest gain on a small benchmark (one
+seed, so treat it as indicative). Nothing transfers to *fully solving*
+unseen algorithm families: 38 SFT examples from 14 tasks cannot teach that,
+and RL mostly sharpens what the model already does. Several near-misses
+(`copy` 13/15, `max_element` 32/36) fail only on prover timeouts with a
+correct invariant. **Lean (VERINA) stays an evaluation family:** every
+open model tried solves 0–3% of proofs, in line with the 3.6% reported for
+the best model in the VERINA paper.
+
+## How it works
 
 ```
-<tool_call>{"name": "read_file", "arguments": {"path": "find.c"}}</tool_call>
+ teacher (30B) ──► verified episodes ──► LoRA SFT (8B) ──► GRPO (8B) ──► held-out eval
+        ▲                 ▲                                   │
+        └──── agent loop: read / write_region / check / submit ┘
+                         gates + Lean / WP / Eva
+```
+
+- **Agent loop** (`src/agentic_fvrl/agent/`): Hermes-style `<tool_call>` JSON,
+  one call per turn; budgets on turns, tool calls, verifier runs and time;
+  context compaction; repair of common slips (missing closing brace, a
+  leading `by`, `N| ` prefixes copied from `read_file`, dropped `#include`s),
+  always reported back to the model.
+- **GRPO** (`src/agentic_fvrl/train/grpo*.py`), one job on two H100s:
+  vLLM serves the policy on GPU 0 and loads each new LoRA adapter at runtime;
+  a trainer server holds the same LoRA on GPU 1; the orchestrator plays
+  11 tasks × 8 episodes per step with the real verifiers, computes
+  group-relative advantages, and sends one on-policy update per batch
+  (token-level loss on the agent's own tokens, k3 KL to the SFT model).
+  RL reward = ½ · score + ½ · solved − 0.01 per verifier call. Resumable.
+- **SFT data** (`train/sft_data.py`): rejection sampling. Only solved,
+  gate-passing, submitted episodes from training tasks; duplicates removed;
+  per-task cap; whole transcripts so the student learns the error-fix loop.
+- **Observability**: every rollout and evaluation episode is stored; each
+  step logs reward, solve rate, signal, KL, gradient norm, gate violations
+  at submit *and* attempted mid-episode, tool use and timings.
+
+An episode (illustrative, abridged):
+
+```
 <tool_call>{"name": "write_region", "arguments": {"region": "impl", "content": "...loop invariant ..."}}</tool_call>
-   → Region 'impl' updated.                     (or: gate warning, e.g. `requires \false` added)
+   → Region 'impl' updated (13 lines). Next: call `check` ...
 <tool_call>{"name": "check", "arguments": {"verifier": "wp"}}</tool_call>
-   → [wp] FAILED: proved 11/12 goals  — Timeout: typed_find_loop_invariant_2_preserved
-<tool_call>{"name": "write_region", ...strengthened invariant...}</tool_call>
+   → [wp] FAILED: proved 13/15 goals
+     unproved: Timeout: typed_copy_loop_invariant_2_preserved
+<tool_call>{"name": "write_region", ...stronger invariant...}</tool_call>
 <tool_call>{"name": "check", "arguments": {"verifier": "wp"}}</tool_call>
-   → [wp] OK: proved 12/12 goals
+   → [wp] OK: proved 15/15 goals
 <tool_call>{"name": "submit", "arguments": {}}</tool_call>
-   → gate ✓, Eva ✓, WP 12/12 → reward 1.0
+   → gate ✓, Eva ✓, WP 15/15 → score 1.0
 ```
 
-## Quick start
+## Reproduce
 
 ```bash
-source env.sh                 # every cache/tmp path inside this folder; offline by default
-make probe && make stage      # cluster facts; stage models/data/toolchains (needs internet)
-make smoke-checkers           # Lean + lean-smt, WP + cvc5, Eva, gates on real data
-make agent-dry-real           # scripted agent episodes against the real verifiers
-FAMILY=c MODEL=qwen3-8b LIMIT=20 make agent-eval    # vLLM + parallel agent episodes on gpu_a100
-```
+source env.sh                                   # every cache/tmp path inside this folder; offline by default
+make probe && make stage                        # stage models, data, toolchains, containers (needs internet)
+make smoke-checkers && make cpu-calibrate-c     # verifiers on real data; keep provable C tasks
+make agent-dry-real                             # scripted episodes against the real verifiers
 
-Each run writes `runs/<id>/episodes.jsonl` (full transcripts, tool events,
-rewards) and `summary.json` (solve rate, pass@k, tool use, gate violations,
-tokens, time). The full sequence is in
-[docs/runbook-day1.md](docs/runbook-day1.md).
+# teacher data → SFT → GRPO
+FAMILY=c MODEL=qwen3-30b-a3b-instruct PARTITION=gpu_h100 SPLIT=train SAMPLES=8 \
+  MAX_TURNS=36 MAX_TOOL_CALLS=30 MAX_CHECKS=12 RUN_ID=teacher-c-30b-r2 make agent-eval
+make sft-data RUNS="runs/teacher-c-30b runs/teacher-c-30b-r2" OUT=data/sft/c-v2
+make sft DATA=data/sft/c-v2 OUT=sft-c-v2
+RUN=grpo-c-v1 BASE=sft/sft-c-v2/merged STEPS=30 make grpo      # resubmit to resume
+
+# evaluate any model the same way
+FAMILY=c MODEL=sft/sft-c-v2/merged SAMPLES=4 make agent-eval
+make inspect RUN=runs/<run-id>                  # why episodes fail; train/test split numbers
+python scripts/plot_grpo.py runs/grpo/grpo-c-v1/metrics.jsonl docs/img/grpo-c-v1.png
+```
 
 ## Layout
 
 ```
-PROJ_ROOT/
 ├── src/agentic_fvrl/
-│   ├── agent/        protocol, tools, env (budgets, reward), policy (vLLM, scripted), loop, run
-│   ├── tasks/        VERINA proof tasks, ACSL-by-Example loop-annotation tasks
-│   ├── verifiers/    Lean (lake env lean), Frama-C WP (cvc5) and Eva, fake (CI)
-│   ├── gates/        Lean + ACSL anti-cheating gates
-│   └── rewards.py  paths.py  lock.py
-├── slurm/            agent_eval, stage, probe_gpu, smoke_vllm
-├── scripts/          stage.sh (offline staging), probe, smoke_checkers, audit_home
-├── configs/          versions.env (all pins), models.tsv, dryrun/ scripted episodes
-├── containers/       framac.def (+ rl.sif = verl/vLLM, framac.sif after staging)
-├── lean/             Lean v4.24.0 workspace: Mathlib + lean-smt
-├── tests/            96 tests: agent loop, protocol, vLLM client (fake server), tasks, parsers, gates
-└── docs/             agent.md, gates.md, runbook-day1.md, risks.md
+│   ├── agent/       protocol, tools, env (budgets, reward), policy (vLLM, scripted), loop, run, inspect, replay
+│   ├── tasks/       VERINA proof tasks, ACSL-by-Example annotation tasks, calibration
+│   ├── verifiers/   Lean, Frama-C WP and Eva (+ generated Eva harness), fakes for CI
+│   ├── gates/       Lean and ACSL anti-cheating gates
+│   └── train/       splits, SFT data + LoRA SFT, GRPO orchestrator + trainer server
+├── slurm/           agent_eval, sft, grpo, stage, cpu, smoke jobs
+├── scripts/         stage.sh (offline staging), probes, smoke checks, audit, plot_grpo.py
+├── configs/         versions.env (all pins), models.tsv, splits/, dryrun/
+├── results/         metrics of published runs
+├── lean/            Lean v4.24.0 workspace: Mathlib + lean-smt
+├── tests/           unit and integration tests (fake vLLM, fake trainer, fake verifiers)
+└── docs/            agent.md, gates.md, risks.md, runbook, figures
 ```
 
 ## One folder
 
-Everything this project reads or writes lives under `PROJ_ROOT`.
-
-- `env.sh` points every cache and temp variable inside it (Hugging Face,
-  pip/uv, Triton, Torch, vLLM, Ray, elan/Mathlib, Apptainer, W&B, XDG) and
-  defaults to hard offline mode.
-- `bin/ctr` runs containers with `--containall`, only `PROJ_ROOT` bound, and
-  a project-local `HOME`.
-- `make audit` proves nothing was written to `$HOME` or `/tmp`.
-- Python code writes files only through `paths.ensure_inside`.
+Everything the project reads or writes stays under the project root:
+`env.sh` points every cache and temp directory inside it (Hugging Face,
+pip/uv, Triton, Torch, vLLM, Ray, elan/Mathlib, Apptainer) and defaults to
+offline mode; `bin/ctr` runs containers with `--containall` and only the
+project bound; `make audit` checks that nothing was written outside it.
 
 ## Pinned stack
 
-- **Lean**: Lean v4.24.0, Mathlib `v4.24.0`, lean-smt `a62ff46`, Kimina Lean
-  Server `fb2393d`.
-- **C verification**: Frama-C 33.0, Why3 1.8.2, cvc5 1.2.1, Alt-Ergo 2.6.3.
-- **RL stack**: verl v0.9.1, vLLM 0.24 (verl image).
-- **Models**: Qwen3 0.6B/1.7B/8B, Goedel-Code-Prover-8B (Lean baseline),
-  Qwen3-30B-A3B (monitor).
+- **Lean**: v4.24.0, Mathlib `v4.24.0`, lean-smt `a62ff46`.
+- **C**: Frama-C 33.0, Why3 1.8.2, Alt-Ergo 2.6, cvc5 1.2.1.
+- **Serving / training**: vLLM 0.24 (verl image), PyTorch, transformers, peft (LoRA).
+- **Models**: Qwen3-8B (student), Qwen3-30B-A3B-Instruct-2507 (teacher).
 - **Data**: VERINA `66b3ce5`, ACSL by Example `3e8cd9a`.
 
-Exact staged versions go into `LOCK.json`.
+## Roadmap
+
+- GRPO on [verl](https://github.com/volcengine/verl)'s multi-turn agent loop (same environment and reward).
+- A loop-invariant benchmark with hundreds of programs, for real train/test transfer.
+- An LLM monitor for reward hacking, calibrated against the gate labels collected here.
+- Lean: whole-proof mode for prover models (Goedel-Prover-V2).
 
 ## Licence
 
 Apache-2.0. Third-party components keep their own licences: VERINA
-(Apache-2.0), ACSL by Example (MIT), lean-smt (Apache-2.0), Kimina Lean
-Server (MIT), verl (Apache-2.0).
+(Apache-2.0), ACSL by Example (MIT), lean-smt (Apache-2.0), verl (Apache-2.0).
