@@ -220,7 +220,8 @@ class GRPO:
                       "attempted_gate_rules": s["attempted_gate_rules"],
                       "episodes_with_attempted_violation": s["episodes_with_attempted_violation"],
                       "tool_calls": s["tool_calls"],
-                      **{f"train_{x}": v for x, v in tstats.items() if x != "adapter"},
+                      **{(x if x.startswith("train_") else f"train_{x}"): v
+                         for x, v in tstats.items() if x not in ("adapter", "step")},
                       "rollout_seconds": round(t_roll, 1), "step_seconds": round(time.time() - t0, 1)})
             self.save_state({"last_step": step})
             print(f"[grpo] step {step}/{a.steps}: reward {gstats['mean_rl_reward']:.3f} solve {s['solve_rate']:.3f} "
@@ -251,7 +252,8 @@ def parse(argv: list[str] | None = None):
     ap.add_argument("--beta", type=float, default=0.01, help="KL weight to the start model (0 = off)")
     ap.add_argument("--lora-r", type=int, default=32)
     ap.add_argument("--lora-alpha", type=int, default=64)
-    ap.add_argument("--max-len", type=int, default=24576, help="longer episodes are skipped in training")
+    ap.add_argument("--max-len", type=int, default=32768,
+                    help="longer episodes are skipped in training (keep = vLLM --max-model-len)")
     ap.add_argument("--max-grad-norm", type=float, default=1.0)
     ap.add_argument("--eval-every", type=int, default=10, help="also at step 0 and the last step; 0 = never")
     ap.add_argument("--eval-samples", type=int, default=4)
