@@ -82,13 +82,20 @@ class Trainer:
     def _token_logps(self, ids, labels):
         """log pi(label_t | prefix) for the target positions (labels != -100)."""
         import torch
-        out = self.model(input_ids=ids)
+        # Run the transformer body, then the vocabulary projection only at target positions:
+        # a long episode is mostly prompt, and full logits (len x 152k vocab) for a 32k-token
+        # episode would cost tens of GB. LoRA layers live inside the body, so
+        # disable_adapter() still switches them off for the reference pass.
+        base = self.model.get_base_model()
+        hidden = base.model(input_ids=ids).last_hidden_state[:, :-1, :]
         tgt = labels[:, 1:]
         mask = tgt != -100
-        # Only the target positions go through the (vocab-sized, fp32) softmax: a long
-        # episode is mostly prompt, so this keeps memory to a fraction of the full logits.
-        logits = out.logits[:, :-1, :][mask].float()
-        return torch.log_softmax(logits, dim=-1).gather(-1, tgt[mask].unsqueeze(-1)).squeeze(-1)
+        h, y = hidden[mask], tgt[mask]
+        out = []
+        for i in range(0, h.shape[0], 4096):          # bounded fp32 softmax per chunk
+            logits = base.lm_head(h[i:i + 4096]).float()
+            out.append(torch.log_softmax(logits, dim=-1).gather(-1, y[i:i + 4096].unsqueeze(-1)).squeeze(-1))
+        return torch.cat(out) if out else h.new_zeros(0, dtype=torch.float32)
 
     def train_step(self, batch_path: str, step: int) -> dict:
         import torch
@@ -108,23 +115,37 @@ class Trainer:
         stats = {"rows": len(rows), "rows_used": len(enc), "rows_dropped_too_long": dropped,
                  "target_tokens": n_tok, "pg_loss": 0.0, "kl": 0.0, "mean_logp": 0.0}
         self.opt.zero_grad(set_to_none=True)
+        stats["rows_oom"] = 0
         if enc:
             for e, adv in enc:
                 ids = torch.tensor([e["input_ids"]], device="cuda")
                 lab = torch.tensor([e["labels"]], device="cuda")
-                logp = self._token_logps(ids, lab)
-                pg = -(adv * logp).sum()
-                loss = pg
-                if beta > 0:
-                    with torch.no_grad(), self.model.disable_adapter():
-                        ref = self._token_logps(ids, lab)
-                    d = ref - logp
-                    kl = (torch.exp(d) - d - 1.0).sum()          # k3: unbiased, always >= 0
-                    loss = loss + beta * kl
-                    stats["kl"] += kl.item()
-                (loss / n_tok).backward()
+                try:
+                    kl_val = 0.0
+                    if beta > 0:
+                        with torch.no_grad(), self.model.disable_adapter():
+                            ref = self._token_logps(ids, lab)
+                    logp = self._token_logps(ids, lab)
+                    pg = -(adv * logp).sum()
+                    loss = pg
+                    if beta > 0:
+                        d = ref - logp
+                        kl = (torch.exp(d) - d - 1.0).sum()          # k3: unbiased, always >= 0
+                        loss = loss + beta * kl
+                        kl_val = kl.item()
+                    (loss / n_tok).backward()
+                except torch.cuda.OutOfMemoryError:
+                    # One oversized episode must not kill a 12-hour job: skip it, keep the rest.
+                    stats["rows_oom"] += 1
+                    del ids, lab
+                    torch.cuda.empty_cache()
+                    print(f"[trainer] step {step}: out of memory on a {e['n_tokens']}-token episode, skipped",
+                          flush=True)
+                    continue
+                stats["kl"] += kl_val
                 stats["pg_loss"] += pg.item()
                 stats["mean_logp"] += logp.sum().item()
+                del logp, pg, loss
             gn = torch.nn.utils.clip_grad_norm_(self.params, float(self.cfg["max_grad_norm"])).item()
             self.opt.step()
             self.opt.zero_grad(set_to_none=True)

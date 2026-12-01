@@ -30,6 +30,7 @@ import random
 import shutil
 import sys
 import time
+import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
@@ -47,8 +48,15 @@ from agentic_fvrl.verifiers import build_verifiers
 
 def _post(url: str, body: dict, timeout: float) -> dict:
     req = urllib.request.Request(url, json.dumps(body).encode(), {"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        raw = r.read()
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            raw = r.read()
+    except urllib.error.HTTPError as e:      # keep the server's own error message
+        detail = e.read().decode(errors="replace")[:2000]
+        try:
+            return {"error": json.loads(detail).get("error", detail), "http_status": e.code}
+        except json.JSONDecodeError:
+            return {"error": detail or str(e), "http_status": e.code}
     try:
         return json.loads(raw) if raw.strip() else {}
     except json.JSONDecodeError:
@@ -73,7 +81,9 @@ class VLLMAdmin:
         self.url = base_url.rstrip("/")
 
     def load(self, name: str, path: Path) -> None:
-        _post(self.url + "/load_lora_adapter", {"lora_name": name, "lora_path": str(path)}, timeout=600)
+        r = _post(self.url + "/load_lora_adapter", {"lora_name": name, "lora_path": str(path)}, timeout=600)
+        if "error" in r and "already" not in str(r["error"]).lower():
+            raise RuntimeError(f"vLLM could not load adapter {name}: {r['error']}")
 
     def unload(self, name: str) -> None:
         try:

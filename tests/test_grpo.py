@@ -143,3 +143,25 @@ def test_grpo_resumes_after_last_finished_step(project):
     g2.run()
     assert trainer2.inits[0]["resume_step"] == 2 and [s for s, _ in trainer2.steps] == [3]
     assert ("load", "step-2") in vllm2.log and vllm2.loaded == {"step-3"}
+
+
+def test_post_returns_server_error_message():
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    from agentic_fvrl.train.grpo import _post
+
+    class H(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = b'{"error": "OutOfMemoryError: CUDA out of memory"}'
+            self.send_response(500)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+
+    srv = HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.handle_request, daemon=True).start()
+    r = _post(f"http://127.0.0.1:{srv.server_port}/step", {}, timeout=10)
+    assert r == {"error": "OutOfMemoryError: CUDA out of memory", "http_status": 500}
