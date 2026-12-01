@@ -136,7 +136,7 @@ def main(argv: list[str] | None = None) -> int:
     total = sum(p.numel() for p in model.parameters())
 
     opt = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad], lr=args.lr, weight_decay=0.0)
-    steps = math.ceil(len(train) * args.epochs / args.grad_accum)
+    steps = args.epochs * math.ceil(len(train) / args.grad_accum)   # an epoch ends with a partial step
     warm = max(1, int(steps * args.warmup_frac))
     sched = torch.optim.lr_scheduler.LambdaLR(
         opt, lambda s: min(1.0, (s + 1) / warm) * 0.5 * (1 + math.cos(math.pi * min(1.0, s / max(1, steps)))))
