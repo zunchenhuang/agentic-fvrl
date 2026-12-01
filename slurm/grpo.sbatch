@@ -39,7 +39,7 @@ CUDA_VISIBLE_DEVICES="${gpu[0]}" ctr rl env VLLM_ALLOW_RUNTIME_LORA_UPDATING=Tru
     >> "${run_dir}/vllm.log" 2>&1 &
 vllm_pid=$!
 CUDA_VISIBLE_DEVICES="${gpu[1]}" ctr rl bash -c \
-  "PYTHONPATH=src:\${PYTHONPATH:-} python -m agentic_fvrl.train.grpo_trainer --port ${tport}" \
+  "PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True PYTHONPATH=src:\${PYTHONPATH:-} python -m agentic_fvrl.train.grpo_trainer --port ${tport}" \
   >> "${run_dir}/trainer.log" 2>&1 &
 trainer_pid=$!
 cleanup() { kill "${vllm_pid}" "${trainer_pid}" 2>/dev/null || true; wait 2>/dev/null || true; }
