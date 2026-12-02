@@ -31,8 +31,9 @@ class ToyTokens:
     def dec(ids):
         return "".join(chr(i) for i in ids)
 
-    def render(self, msgs):
-        return self.enc("".join(f"<{m['role']}>{m['content']}" for m in msgs))
+    @staticmethod
+    def render(msgs):
+        return ToyTokens.enc("".join(f"<{m['role']}>{m['content']}" for m in msgs))
 
     async def build_initial(self, msgs):
         return self.render(msgs)
@@ -117,3 +118,96 @@ def test_verl_rows_cover_split(project):
     assert {r["extra_info"]["split"] for r in val} == {"train", "test"} and len(val) == 2
     r = train[0]
     assert r["agent_name"] == "agentic_fvrl" and [m["role"] for m in r["prompt"]] == ["system", "user"]
+
+
+# ------------------------------------------------------------------ the verl adapter, against a stand-in verl
+
+def _fake_verl(monkeypatch):
+    """Minimal stand-ins for the verl classes the adapter uses, with verl's contracts."""
+    import sys
+    import types
+
+    import pytest
+    pydantic = pytest.importorskip("pydantic")      # present in rl.sif; optional in the gateway venv
+    BaseModel = pydantic.BaseModel
+
+    class AgentLoopMetrics(BaseModel):
+        generate_sequences: float = 0.0
+        tool_calls: float = 0.0
+        compute_score: float = 0.0
+        num_preempted: int = -1
+
+    class AgentLoopOutput(BaseModel):
+        prompt_ids: list[int]
+        response_ids: list[int]
+        response_mask: list[int]
+        response_logprobs: list[float] | None = None
+        reward_score: float | None = None
+        num_turns: int = 0
+        metrics: AgentLoopMetrics
+        extra_fields: dict = {}
+
+    class AgentLoopBase:
+        def __init__(self, tokenizer, server_manager, response_length):
+            self.tokenizer, self.server_manager = tokenizer, server_manager
+            self.rollout_config = types.SimpleNamespace(response_length=response_length)
+
+        async def ct_build_initial_tokens(self, messages):
+            return ToyTokens.render(messages)
+
+        async def ct_merge_assistant_token(self, runtime, new, mask, lps=None, assistant_logprobs=None):
+            if assistant_logprobs is not None and lps is None:
+                raise ValueError("response_logprobs is required when assistant_logprobs is provided")
+            return (types.SimpleNamespace(token_ids=runtime + new), mask + [1] * len(new),
+                    (lps or []) + list(assistant_logprobs or []))
+
+        async def ct_merge_context_msg(self, prev, msgs, runtime, mask, lps=None):
+            add = ToyTokens.render(msgs[len(prev):])
+            return types.SimpleNamespace(token_ids=runtime + add), mask + [0] * len(add), (lps or []) + [0.0] * len(add)
+
+    mod = types.ModuleType("verl.experimental.agent_loop.agent_loop")
+    mod.AgentLoopBase, mod.AgentLoopMetrics, mod.AgentLoopOutput = AgentLoopBase, AgentLoopMetrics, AgentLoopOutput
+    mod.register = lambda name: (lambda cls: cls)
+    for name in ("verl", "verl.experimental", "verl.experimental.agent_loop"):
+        monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
+    monkeypatch.setitem(sys.modules, "verl.experimental.agent_loop.agent_loop", mod)
+    monkeypatch.delitem(sys.modules, "agentic_fvrl.train.verl_agent", raising=False)
+
+
+def test_verl_adapter_output_carries_engine_fields_and_logprobs(project, monkeypatch):
+    import types
+
+    _fake_verl(monkeypatch)
+    from agentic_fvrl.train import verl_agent
+
+    replies = [call("write_region", region="proof", content="  omega"), call("submit")]
+
+    class Server:
+        def __init__(self):
+            self.n = 0
+
+        async def generate(self, request_id, prompt_ids, sampling_params):
+            self.n += 1
+            ids = ToyTokens.enc(replies.pop(0) + "<|im_end|>")
+            return types.SimpleNamespace(token_ids=ids, log_probs=[-0.1] * len(ids),
+                                         extra_fields={"min_global_steps": 3, "max_global_steps": 3 + self.n})
+
+    class Tok:
+        unk_token_id = -1
+
+        def convert_tokens_to_ids(self, t):
+            return 999
+
+        def decode(self, ids, skip_special_tokens=False):
+            return ToyTokens.dec(ids)
+
+    monkeypatch.setenv("AFVRL_VERIFY_URL", "http://unused")
+    monkeypatch.setenv("AFVRL_RUN_DIR", "runs/verl/test")
+    monkeypatch.setattr(verl_agent, "remote_verifiers", lambda kinds, url: {"lean": FakeVerifier("lean", "")})
+    loop = verl_agent.AgenticFVRLAgentLoop(Tok(), Server(), 100_000)
+    out = asyncio.run(loop.run({"temperature": 1.0}, extra_info={"task_id": "verina/verina_basic_1", "index": 0}))
+    assert out.reward_score == 1.0 and out.extra_fields["afvrl_solved"] == 1.0
+    assert out.extra_fields["min_global_steps"] == 3 and out.extra_fields["max_global_steps"] == 5
+    assert len(out.response_logprobs) == len(out.response_ids) == len(out.response_mask)
+    logged = list((project / "runs" / "verl" / "test" / "rollouts").glob("*.jsonl"))
+    assert logged and json.loads(logged[0].read_text().splitlines()[0])["solved"] is True

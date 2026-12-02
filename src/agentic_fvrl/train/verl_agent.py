@@ -30,6 +30,7 @@ from agentic_fvrl.tasks import load_tasks
 from agentic_fvrl.train.verl_episode import play
 from agentic_fvrl.verifiers.remote import remote_verifiers
 
+_SPEC_DECODE_KEYS = ("spec_num_draft_tokens", "spec_num_accepted_tokens", "spec_num_verify_steps")
 _TASKS: dict[str, Any] = {}
 _TASKS_LOCK = threading.Lock()
 _LOG_LOCK = threading.Lock()
@@ -79,6 +80,19 @@ class AgenticFVRLAgentLoop(AgentLoopBase):
         if self.stop_ids:
             sp["stop_token_ids"] = sorted(set((sp.get("stop_token_ids") or []) + self.stop_ids))
         timing = {"generate": 0.0}
+        # Bookkeeping the vLLM server attaches to each generation (weights version, spec-decode
+        # counters); verl's trainer reads it back, so it is carried exactly like ToolAgentLoop does.
+        engine_fields: dict[str, Any] = {}
+
+        def keep_engine_fields(fields: dict[str, Any]) -> None:
+            if not engine_fields:
+                engine_fields.update(fields)
+                return
+            if fields.get("max_global_steps") is not None:
+                engine_fields["max_global_steps"] = fields["max_global_steps"]
+            for key in _SPEC_DECODE_KEYS:
+                if key in fields and key in engine_fields:
+                    engine_fields[key] = int(engine_fields[key]) + int(fields[key])
 
         async def build_initial(messages):
             return await self.ct_build_initial_tokens(messages)
@@ -87,6 +101,7 @@ class AgenticFVRLAgentLoop(AgentLoopBase):
             t0 = time.time()
             out = await self.server_manager.generate(request_id=request_id, prompt_ids=ids, sampling_params=sp)
             timing["generate"] += time.time() - t0
+            keep_engine_fields(out.extra_fields or {})
             return out.token_ids, out.log_probs
 
         async def merge_assistant(runtime, new, mask, lps, new_lps):
@@ -112,7 +127,8 @@ class AgenticFVRLAgentLoop(AgentLoopBase):
             num_turns=2 * ep.turns + 1,
             metrics=AgentLoopMetrics(generate_sequences=timing["generate"],
                                      tool_calls=max(0.0, time.time() - t0 - timing["generate"])),
-            extra_fields={"afvrl_solved": float(ep.info["solved"]), "afvrl_task_score": ep.info["task_score"]},
+            extra_fields={**engine_fields, "afvrl_solved": float(ep.info["solved"]),
+                          "afvrl_task_score": ep.info["task_score"]},
         )
 
     def _log(self, ep, extra: dict, seconds: float) -> None:
