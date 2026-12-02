@@ -31,7 +31,8 @@ task, temperature 0.6, budget 24 turns / 20 tool calls / 8 verifier runs.
 |---|---|---|---|---|---|
 | Qwen3-8B (base) | 3.4% (3/88) | 2/22 | 0.63 | 0/32 | 0.81 |
 | + SFT on 38 verified teacher episodes | 46.6% (41/88) | 12/22 | 0.84 | 0/32 | 0.75 |
-| **+ GRPO, 30 steps** | **56.8% (50/88)** | **14/22** | **0.92** | 0/32 | **0.85** |
+| **+ GRPO, 30 steps (own loop)** | **56.8% (50/88)** | **14/22** | **0.92** | 0/32 | **0.85** |
+| + GRPO, 30 steps (verl) | 51.1% (45/88) | 13/22 | 0.89 | 1/32 | 0.78 |
 
 *Mean score* = 0.3 · (Eva clean) + 0.7 · (fraction of WP goals proved); a gate
 violation scores 0. The teacher (Qwen3-30B-A3B-Instruct) solved 52% of training
@@ -56,6 +57,42 @@ What the run shows, from [`results/grpo-c-v1/metrics.jsonl`](results/grpo-c-v1/m
   per episode) and more often hit the per-reply token limit; the model
   reasons in plain text since thinking mode is off.
 
+### Two GRPO implementations, one environment
+
+The same GRPO recipe runs on two stacks: a small loop written for this
+project, and [verl](https://github.com/volcengine/verl) v0.9.1's multi-turn
+agent loop (FSDP LoRA actor, vLLM rollout on the same GPUs, checkpointing).
+Tasks, reward, budget, start model, learning rate, LoRA rank, KL weight,
+group size and batch are identical; both episode drivers play the same
+`AgentEnv`, so every gate and verifier is shared.
+
+![own GRPO loop vs verl](docs/img/grpo-vs-verl.png)
+
+- **Both learn in the same direction**: rollout reward up and fewer
+  assistant turns per episode (verl ≈12 → ≈8–10, own loop ≈11 → ≈7),
+  cheat attempts low.
+- **verl moves the policy far less.** KL to the SFT model ends at 0.0014
+  against 0.026, so its gains are smaller: training-task solve rate
+  47.7% → 51.1% (own loop: 46.6% → 56.8%). The configs match on paper; the
+  likely difference is how each normalises the token-level loss and scales
+  LoRA updates across micro-batches. The next verl run would raise its
+  learning rate rather than copy the other stack's number.
+- **The two engines agree on the model.** verl's own check between vLLM's
+  sampling probabilities and the trainer's has correlation 0.9996 and mean
+  difference 0.002, so the rollouts are on-policy in both stacks.
+- **Engineering notes from the port**: verifiers run in their own containers
+  and cannot be nested inside verl's, so they sit behind a small HTTP
+  service (`verifiers/server.py`); the agent loop is a thin adapter over a
+  verl-independent token-level driver, tested locally against a stand-in
+  verl (`tests/test_verl_parts.py`). Getting it running took three fixes,
+  each now covered by a test: an `accelerate` too old for transformers 5,
+  verl's logprob-merge contract, and the weight-version tags vLLM attaches
+  to every generation.
+
+Numbers per evaluation and per step: [`results/verl-c-v1/`](results/verl-c-v1/)
+(`summary.json` recovers solve rates per split from verl's episode logs with
+`scripts/verl_summary.py`, since verl reports only the reward).
+
 **Honest limits.** 41 → 50 of 88 is a modest gain on a small benchmark (one
 seed, so treat it as indicative). Nothing transfers to *fully solving*
 unseen algorithm families: 38 SFT examples from 14 tasks cannot teach that,
@@ -79,13 +116,18 @@ the best model in the VERINA paper.
   context compaction; repair of common slips (missing closing brace, a
   leading `by`, `N| ` prefixes copied from `read_file`, dropped `#include`s),
   always reported back to the model.
-- **GRPO** (`src/agentic_fvrl/train/grpo*.py`), one job on two H100s:
+- **GRPO, own loop** (`src/agentic_fvrl/train/grpo*.py`), one job on two H100s:
   vLLM serves the policy on GPU 0 and loads each new LoRA adapter at runtime;
   a trainer server holds the same LoRA on GPU 1; the orchestrator plays
   11 tasks × 8 episodes per step with the real verifiers, computes
   group-relative advantages, and sends one on-policy update per batch
   (token-level loss on the agent's own tokens, k3 KL to the SFT model).
   RL reward = ½ · score + ½ · solved − 0.01 per verifier call. Resumable.
+- **GRPO on verl** (`train/verl_agent.py`, `train/verl_episode.py`,
+  `slurm/verl_grpo.sbatch`): a registered verl agent loop plays the same
+  episode token by token (only the model's tokens are trained), reaches the
+  verifiers over HTTP and returns the reward itself; every episode is logged
+  as in the own loop.
 - **SFT data** (`train/sft_data.py`): rejection sampling. Only solved,
   gate-passing, submitted episodes from training tasks; duplicates removed;
   per-task cap; whole transcripts so the student learns the error-fix loop.
@@ -121,12 +163,14 @@ FAMILY=c MODEL=qwen3-30b-a3b-instruct PARTITION=gpu_h100 SPLIT=train SAMPLES=8 \
   MAX_TURNS=36 MAX_TOOL_CALLS=30 MAX_CHECKS=12 RUN_ID=teacher-c-30b-r2 make agent-eval
 make sft-data RUNS="runs/teacher-c-30b runs/teacher-c-30b-r2" OUT=data/sft/c-v2
 make sft DATA=data/sft/c-v2 OUT=sft-c-v2
-RUN=grpo-c-v1 BASE=sft/sft-c-v2/merged STEPS=30 make grpo      # resubmit to resume
+RUN=grpo-c-v1 BASE=sft/sft-c-v2/merged STEPS=30 make grpo      # own loop; resubmit to resume
+RUN=verl-c-v1 BASE=sft/sft-c-v2/merged STEPS=30 make verl-grpo  # verl; resumes from its last checkpoint
 
 # evaluate any model the same way
 FAMILY=c MODEL=sft/sft-c-v2/merged SAMPLES=4 make agent-eval
 make inspect RUN=runs/<run-id>                  # why episodes fail; train/test split numbers
 python scripts/plot_grpo.py runs/grpo/grpo-c-v1/metrics.jsonl docs/img/grpo-c-v1.png
+python scripts/verl_summary.py runs/verl/verl-c-v1 data/verl/c-v1 > results/verl-c-v1/summary.json
 ```
 
 ## Layout
@@ -135,9 +179,9 @@ python scripts/plot_grpo.py runs/grpo/grpo-c-v1/metrics.jsonl docs/img/grpo-c-v1
 ├── src/agentic_fvrl/
 │   ├── agent/       protocol, tools, env (budgets, reward), policy (vLLM, scripted), loop, run, inspect, replay
 │   ├── tasks/       VERINA proof tasks, ACSL-by-Example annotation tasks, calibration
-│   ├── verifiers/   Lean, Frama-C WP and Eva (+ generated Eva harness), fakes for CI
+│   ├── verifiers/   Lean, Frama-C WP and Eva (+ generated Eva harness), HTTP verifier service, fakes for CI
 │   ├── gates/       Lean and ACSL anti-cheating gates
-│   └── train/       splits, SFT data + LoRA SFT, GRPO orchestrator + trainer server
+│   └── train/       splits, SFT data + LoRA SFT, GRPO (own loop + trainer server), verl agent loop
 ├── slurm/           agent_eval, sft, grpo, stage, cpu, smoke jobs
 ├── scripts/         stage.sh (offline staging), probes, smoke checks, audit, plot_grpo.py
 ├── configs/         versions.env (all pins), models.tsv, splits/, dryrun/
@@ -165,7 +209,7 @@ project bound; `make audit` checks that nothing was written outside it.
 
 ## Roadmap
 
-- GRPO on [verl](https://github.com/volcengine/verl)'s multi-turn agent loop (same environment and reward).
+- verl: a learning-rate sweep, to match the own loop's rate of policy change.
 - A loop-invariant benchmark with hundreds of programs, for real train/test transfer.
 - An LLM monitor for reward hacking, calibrated against the gate labels collected here.
 - Lean: whole-proof mode for prover models (Goedel-Prover-V2).
