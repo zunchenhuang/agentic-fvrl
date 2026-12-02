@@ -57,7 +57,9 @@ async def play(task: Task, verifiers: dict[str, Verifier], workdir: Path, budget
     runtime = await build_initial(messages)
     n_prompt = len(runtime)
     mask: list[int] = []
-    lps: list[float] | None = None
+    # Running logprobs start as an empty list (not None): verl's merge requires a list
+    # whenever the engine returns logprobs for the new tokens.
+    lps: list[float] | None = []
     turns = 0
     while not env.done:
         if len(mask) >= response_length:

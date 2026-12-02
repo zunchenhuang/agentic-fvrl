@@ -38,14 +38,18 @@ class ToyTokens:
         return self.render(msgs)
 
     async def generate(self, ids):
-        return self.enc(self.replies.pop(0) + "<|im_end|>"), None
+        new = self.enc(self.replies.pop(0) + "<|im_end|>")
+        return new, [-0.5] * len(new)                       # like vLLM: logprobs for every new token
 
     async def merge_assistant(self, runtime, new, mask, lps, new_lps):
-        return runtime + new, mask + [1] * len(new), None
+        # verl's rule: running logprobs must be a list whenever new logprobs are given
+        if new_lps is not None and lps is None:
+            raise ValueError("response_logprobs is required when assistant_logprobs is provided")
+        return runtime + new, mask + [1] * len(new), (lps or []) + list(new_lps or [])
 
     async def merge_context(self, prev, msgs, runtime, mask, lps):
         add = self.render(msgs[len(prev):])
-        return runtime + add, mask + [0] * len(add), None
+        return runtime + add, mask + [0] * len(add), (lps or []) + [0.0] * len(add)
 
 
 def test_token_episode_masks_only_model_tokens_and_scores(project, tmp_path):
@@ -62,6 +66,7 @@ def test_token_episode_masks_only_model_tokens_and_scores(project, tmp_path):
     assert model_text == "".join(r + "<|im_end|>" for r in replies)          # exactly what was generated
     ctx_text = "".join(chr(t) for t, m in zip(ep.response_ids, ep.response_mask, strict=True) if not m)
     assert "<tool_response>" in ctx_text and "<user>" in ctx_text
+    assert len(ep.response_logprobs) == len(ep.response_ids)                 # aligned with the tokens
 
 
 def test_token_episode_stops_at_response_budget_and_is_scored(project, tmp_path):
