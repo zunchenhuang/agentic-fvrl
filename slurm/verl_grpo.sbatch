@@ -80,6 +80,7 @@ ctr rl env \
     trainer.test_freq=10 trainer.save_freq=10 trainer.val_before_train=True \
     trainer.project_name=agentic-fvrl trainer.experiment_name=${RUN} \
     'trainer.logger=[console,file]' trainer.default_local_dir=${ckpt_dir} trainer.resume_mode=auto \
+    trainer.max_actor_ckpt_to_keep=2 \
     ${EXTRA}" 2>&1 | tee -a "${run_dir}/verl.log"
 
 bash scripts/audit_home.sh check
