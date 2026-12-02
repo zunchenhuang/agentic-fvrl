@@ -130,7 +130,7 @@ fi
 if [[ -n "${APPTAINER_CONTAINER:-${SINGULARITY_CONTAINER:-}}" && -d "${PROJ_THIRD_PARTY}/pydeps" ]]; then
   case ":${PYTHONPATH:-}:" in
     *":${PROJ_THIRD_PARTY}/pydeps:"*) ;;
-    *) export PYTHONPATH="${PYTHONPATH:+${PYTHONPATH}:}${PROJ_THIRD_PARTY}/pydeps" ;;   # after the image's own
+    *) export PYTHONPATH="${PYTHONPATH:+${PYTHONPATH}:}${PROJ_THIRD_PARTY}/pydeps" ;;   # PYTHONPATH precedes site-packages
   esac
 fi
 # Inside a container only: tool directories of framac.sif found by `stage.sh containers`.

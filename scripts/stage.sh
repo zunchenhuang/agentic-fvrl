@@ -210,10 +210,13 @@ step_pydeps() {
   [[ -f "${PROJ_CONTAINERS}/rl.sif" ]] || die "rl.sif missing: run the containers step first"
   local missing=()
   for spec in ${PYDEPS}; do
-    local mod="${spec%%[<>=!]*}"
-    if "${PROJ_ROOT}/bin/ctr" rl python -c "import ${mod}" 2>/dev/null; then
-      log "pydeps: ${mod} already in rl.sif"
+    local mod="${spec%%[<>=!]*}" want="" have
+    [[ "${spec}" == *"=="* ]] && want="${spec##*==}"
+    have="$("${PROJ_ROOT}/bin/ctr" rl python -c "import importlib.metadata as m; print(m.version('${mod}'))" 2>/dev/null | tail -1 || true)"
+    if [[ -n "${have}" && ( -z "${want}" || "${have}" == "${want}" ) ]]; then
+      log "pydeps: ${mod} ${have} available"
     else
+      log "pydeps: ${mod}: have '${have:-none}', want '${want:-any}'"
       missing+=("${spec}")
     fi
   done
