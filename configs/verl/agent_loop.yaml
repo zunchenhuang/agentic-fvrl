@@ -1,0 +1,3 @@
+# verl agent-loop registry entry for agentic-fvrl (actor_rollout_ref.rollout.agent.agent_loop_config_path)
+- name: agentic_fvrl
+  _target_: agentic_fvrl.train.verl_agent.AgenticFVRLAgentLoop

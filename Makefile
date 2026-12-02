@@ -5,7 +5,7 @@ SHELL := /bin/bash
 
 PY ?= $(if $(wildcard venvs/gateway/bin/python),venvs/gateway/bin/python,python3)
 
-.PHONY: grpo sft sft-data replay inspect calibrate-c cpu-% help probe stage stage-job stage-% agent-dry agent-dry-real agent-eval probe-gpu smoke-gpu smoke-checkers test lint audit-start audit clean-tmp
+.PHONY: verl-grpo grpo sft sft-data replay inspect calibrate-c cpu-% help probe stage stage-job stage-% agent-dry agent-dry-real agent-eval probe-gpu smoke-gpu smoke-checkers test lint audit-start audit clean-tmp
 
 help:  ## list targets
 	@grep -hE '^[a-zA-Z_%-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "  %-16s %s\n", $$1, $$2}'
@@ -57,6 +57,10 @@ agent-eval:  ## submit agent evaluation (vLLM + parallel episodes), e.g. FAMILY=
 
 replay:  ## re-run verifiers on one episode and show raw output (needs a compute node: use cpu-replay)
 	PYTHONPATH=src $(PY) -m agentic_fvrl.agent.replay $(RUN) $(if $(TASK),--task $(TASK),)
+
+verl-grpo:  ## GRPO with verl on 2 H100s (resumable), e.g. make verl-grpo RUN=verl-c-v1 BASE=sft/sft-c-v2/merged
+	@test -n "$${RUN:-}" -a -n "$${BASE:-}" || { echo "set RUN=<name> BASE=<path under models/>"; exit 1; }
+	mkdir -p runs/slurm && sbatch --export=ALL $${TIME:+--time=$$TIME} slurm/verl_grpo.sbatch
 
 grpo:  ## GRPO on 2 H100s (resumable), e.g. make grpo RUN=grpo-c-v1 BASE=sft/sft-c-v2/merged STEPS=30
 	@test -n "$${RUN:-}" -a -n "$${BASE:-}" || { echo "set RUN=<name> BASE=<path under models/>"; exit 1; }

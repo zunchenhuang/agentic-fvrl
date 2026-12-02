@@ -109,7 +109,13 @@ def run_episode(task: Task, policy: Policy, verifiers: dict[str, Verifier], work
     ep.messages = messages
     ep.events = env.events
     ep.seconds = res.seconds
-    ep.result = {
+    ep.result = episode_result(task, res)
+    return ep
+
+
+def episode_result(task: Task, res) -> dict:
+    """The JSON-able result of a finished AgentEnv (shared by the runner, GRPO and verl)."""
+    return {
         "termination": res.termination,
         **res.reward.to_dict(),
         "gate": res.gate.to_dict(),
@@ -117,4 +123,3 @@ def run_episode(task: Task, policy: Policy, verifiers: dict[str, Verifier], work
         "counters": res.counters,
         "final_main_file": res.final_files[task.main_file],
     }
-    return ep

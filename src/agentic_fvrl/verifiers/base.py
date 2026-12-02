@@ -67,6 +67,12 @@ class CheckResult:
         d["diagnostics"] = d["diagnostics"][:50]
         return d
 
+    @classmethod
+    def from_dict(cls, d: dict) -> CheckResult:
+        d = dict(d)
+        d["diagnostics"] = [Diagnostic(**x) for x in d.get("diagnostics", [])]
+        return cls(**d)
+
 
 @dataclass
 class ProcResult:
