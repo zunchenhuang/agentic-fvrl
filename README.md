@@ -135,19 +135,21 @@ the best model in the VERINA paper.
   step logs reward, solve rate, signal, KL, gradient norm, gate violations
   at submit *and* attempted mid-episode, tool use and timings.
 
-An episode (illustrative, abridged):
+A real episode from the final model's evaluation (abridged; the full,
+annotated transcript is in [docs/episode-walkthrough.md](docs/episode-walkthrough.md)):
 
 ```
-<tool_call>{"name": "write_region", "arguments": {"region": "impl", "content": "...loop invariant ..."}}</tool_call>
-   → Region 'impl' updated (13 lines). Next: call `check` ...
-<tool_call>{"name": "check", "arguments": {"verifier": "wp"}}</tool_call>
-   → [wp] FAILED: proved 13/15 goals
-     unproved: Timeout: typed_copy_loop_invariant_2_preserved
-<tool_call>{"name": "write_region", ...stronger invariant...}</tool_call>
-<tool_call>{"name": "check", "arguments": {"verifier": "wp"}}</tool_call>
-   → [wp] OK: proved 15/15 goals
-<tool_call>{"name": "submit", "arguments": {}}</tool_call>
-   → gate ✓, Eva ✓, WP 15/15 → score 1.0
+task: acsl/BinarySearch/lower_bound  (binary search; contract frozen in lower_bound.h)
+
+write_region  loop invariant 0 <= left <= right <= n;
+              loop invariant \forall integer k; 0 <= k < left ==> a[k] < v;
+              loop assigns left, right;  loop variant right - left;
+check eva   → [eva] OK: no alarms
+check wp    → [wp] FAILED: proved 24/25 goals
+              unproved: Timeout: typed_lower_bound_ensures_right
+write_region  + loop invariant \forall integer k; right <= k < n ==> a[k] >= v;
+check wp    → [wp] OK: proved 28/28 goals
+submit      → gate ✓, Eva ✓, WP 28/28 → score 1.0
 ```
 
 ## Reproduce
